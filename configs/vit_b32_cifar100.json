@@ -1,0 +1,7 @@
+{
+  "model": "ViT-B-32-quickgelu",
+  "pretrained": "openai",
+  "prompt": "a photo of a {class_name}.",
+  "batch_size": 32,
+  "golden_size": 8
+}

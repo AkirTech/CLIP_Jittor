@@ -221,3 +221,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Course material, local environments, datasets and generated experiments
+/refs/
+/.venv-*/
+/data/
+/weights/
+/runs/
+/submission/
+*.pt
+*.pth
+*.pkl
+*.safetensors
+*.npz
+*.npy
+.DS_Store
