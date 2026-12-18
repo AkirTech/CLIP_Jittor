@@ -1,4 +1,4 @@
-"""用 OpenCLIP 在 CIFAR-100 test 上评估，并导出跨框架对照数据。"""
+"""用OpenCLIP在CIFAR-100 test上评估，并导出跨框架对照数据。"""
 
 import argparse
 import hashlib
