@@ -4,7 +4,8 @@
 
 **当前状态：初始化。** 已有基线运行与导出脚本、NumPy 评估工具、Jittor 双编码器装配和部分算子。尚未完成两个编码器、参数映射及独立 Jittor 评估入口。离线测试使用随机权重或合成张量，不代表预训练模型准确率。
 
-- [五人分工、接口和联调顺序](docs/workflow.md) · [实验记录与提交清单](docs/records.md)
+- **[组员从这里开始：分支、提交与 PR](CONTRIBUTING.md)** · [AI 协作规则](AGENTS.md)
+- [接口和联调顺序](docs/workflow.md) · [实验记录与提交清单](docs/records.md)
 - [实验配置](configs/vit_b32_cifar100.json) · [Jittor 编译排查](docs/jittor-setup.md)
 - [论文](https://proceedings.mlr.press/v139/radford21a.html) · [OpenCLIP](https://github.com/mlfoundations/open_clip) · [OpenCLIP 模型配置](https://github.com/mlfoundations/open_clip/blob/v3.2.0/src/open_clip/model_configs/ViT-B-32-quickgelu.json) · [Jittor](https://github.com/Jittor/jittor) · [CIFAR-100](https://www.cs.toronto.edu/~kriz/cifar.html)
 
