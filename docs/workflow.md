@@ -1,28 +1,74 @@
 # 接口与联调约定
 
-分支、职责和 Git 操作见[组员协作指南](../CONTRIBUTING.md)。以下是计划接口，不表示模型已实现。
+分支和 Git 操作见[组员指南](../CONTRIBUTING.md)。固定配置：ViT-B/32 QuickGELU、OpenAI 权重、FP32、CIFAR-100 test。以下为开发约定，标有「待做」的文件或功能还不能直接运行。
 
-## 编码器接口
+## D 和 E 的分界
 
-- 图像端：`ImageEncoder.execute(images)`，FP32 输入 `[B,3,224,224]`，返回 `[B,512]`。图块大小 32，49 个 patch 加 1 个 CLS。视觉分支无因果掩码。
-- 文本端：`TextEncoder.execute(token_ids)`，整数输入 `[C,77]`，返回 `[C,512]`。先定位结束标记再投影，不取最后一个 padding。类别名下划线换空格，不改变索引。
-- 两端都返回**已投影、未归一化**的特征。D 在 `CLIP(image_encoder, text_encoder, logit_scale)` 中统一做 L2 归一化及温度缩放。传入原始对数尺度，不要提前取指数。
-- 共享代码放在 `jittor_clip/transformer.py`。B 实现、C 评审： `Transformer(width, layers, heads)` 与 `execute(x, mask=None)`，输入输出均为 `[batch, length, width]`，加性 mask 为 `[length,length]`。图像和文本分别实例化，**不共享权重**。
+| | D · 架构、模型集成与数值验证 | E · 下游评估与改进 |
+| --- | --- | --- |
+| 要回答 | 相同张量输入时，两个模型从哪里开始产生差异？ | 独立处理相同原始样本时，分类结果差多少？ |
+| 起点 | A 的源权重、固定图像张量与全部 Token ID | CIFAR-100 原图、原始类别顺序、统一提示词、D 装配的模型 |
+| 范围 | 默认 8 张图、100 段文本，检查参数、两端首末层、投影和 logits | 先跑 32 张联调，再评估完整测试集，保留每个样本的预测 |
+| 交付 | 可调用模型、权重加载清单、关键点误差表、异常定位与回归测试 | Top-1/5、差值（百分点）、预测一致率、分歧样例和图表 |
+| 不负责 | 不重复实现全量数据循环、分类指标和改进实验 | 不重写权重映射、不采集网络内部各层、不用参考特征做分类 |
 
-## 交接与联调
+**两人都看 logits，但目的不同。** D 比较前 G 行的数值误差；E 比较全量排名和任务表现。E 的汇总命令调用 D 的固定样本检查，不要求 E 导出全量中间层。全量准确率接近不代表逐层验证通过。
 
-1. A 提供 32 张的小实验与参数，D 检查来源摘要，B/C 用同一批输入开发。不要将运行产物提交到公开仓库。
-2. B/C 分别验证预处理或分词、首个残差块、最终投影。D 先核对参数名称、形状、QKV 顺序和转置规则，缺键或多键要报告，不能静默跳过。
-3. E 先对照固定输入，再用从原始图像和类别名开始的独立 Jittor 流程评估。正式运行不能依赖 PyTorch、torchvision、OpenCLIP 或预先计算的 PyTorch 特征。
-4. 全量对照完成后才做多模板等选做实验。保留单模板 Jittor 结果，单独报告改进效果，不混入框架对照。
+## 模块归属与接口
 
-## 运行产物契约
+D 已完成目录划分、模块边界、接口和协作流程设计。后续 D 维护跨模块契约；各分支负责人交付本模块测试，不把全部排错任务集中给 D。
 
-每次运行单独建目录。使用 NumPy 数组，不存 Python 对象；读取时不启用 pickle。
+### A、B、C → D
 
-| 文件 | 必需内容 |
+- **A** 维护 `configs/`、`baseline_torch/run.py`，负责基线环境复现、独立图像预处理及输入对照（待做）。按测试集原序、Bicubic 缩放和 CLIP 归一化处理。A 只导出源参数，不做 Jittor 参数映射。
+- **B** 维护 `jittor_clip/image_encoder.py`。目标：`ImageEncoder.execute(images)` 接收 FP32 `[B,3,224,224]`，将 49 个 patch 加 1 个 CLS，无因果掩码，输出 `[B,512]`。
+- **C** 维护 `jittor_clip/text_encoder.py` 和分词器（待做）。目标：`TextEncoder.execute(token_ids)` 接收整数 `[C,77]`，使用因果掩码，取 EOT 而非最后一个 padding，输出 `[C,512]`。
+- **B 实现、C 评审** `jittor_clip/transformer.py`。目标：`Transformer(width, layers, heads)`、`execute(x, mask=None)`，输入输出 `[batch,length,width]`，加性 mask 为 `[length,length]`。图像和文本复用代码，不共享参数。
+
+### D → E
+
+两端编码器只做投影，不归一化。D 在 `jittor_clip/model.py` 的 `CLIP` 统一做 L2 归一化，对原始 `logit_scale` 只取一次指数。以下为集成后 E 的调用约定，**工厂函数和加载器待做**：
+
+```python
+from jittor_clip.model import create_model
+
+model = create_model(model_name=cfg["model"], weights=weights_path)
+model.eval()
+text_features = model.encode_text(token_ids)  # [C,512]，同一套提示词只计算一次
+image_features = model.encode_image(images)   # [B,512]，每批计算
+logits = model.compute_logits(image_features, text_features)  # [B,C]，未做 softmax
+```
+
+| 负责人 | 现有模块 | 待做 |
+| --- | --- | --- |
+| D | `jittor_clip/model.py`、`verification/weights.py`（源摘要） | `jittor_clip/weights.py` 映射与严格加载、`create_model` 工厂 |
+| D | `baseline_torch/export_features.py`、`verification/golden.py`、`verification/compare_layers.py` | 约定 Jittor 采集位置，复用 B/C 测试导出的特征；不要求另写总控脚本 |
+| E | `evaluation/metrics.py`、`evaluation/compare.py` | `jittor_clip/run.py` 组织独立推理；补充分歧样例、可视化与可选性能测试 |
+
+D 的 PyTorch 采集脚本仅在基线环境运行。D 的摘要和对照工具只用 NumPy，不能从基线脚本导入框架依赖。E 的正式推理只调用 A、C 的独立输入处理与 D 的模型，不依赖 PyTorch、torchvision 或 OpenCLIP。
+
+## 联调与验收顺序
+
+1. **A 先交基线。** 按 [README](../README.md) 跑 32 张并导出权重。B/C 对齐图像张量和 Token ID；D 可先做参考层采集；E 用合成数据测试指标。产物私下共享。
+2. **D 装配并检查。** 以 NPZ 为主，先对原始参数计算 `verification.weights.fingerprint`，再做名称映射。当前配置预期 302 个源条目。逐项检查缺失、多余、重复映射、形状、有限值与写入值。只对 `logit_scale` 显式允许标量 `() → (1,)`。不静默跳过错误；PTH 对照为选做。
+3. **D 固定输入回归。** B、C 用同一批张量和源权重分别导出本端检查点，D 汇总对照并验证最终 logits。记录误差与容差依据；若超限，再用全层模式定位。交 E 模型提交号、源摘要、加载清单和误差表，不把“脚本跑完”当成通过。
+4. **E 独立评估。** 从原始样本重新生成输入与预测，先对照 32 张，再对照全量。按原始类别顺序将名称中的下划线换为空格，使用配置里的单模板。改进实验另存目录，以未改进的 Jittor 版本为对照。
+5. **差异回查。** 顺序、提示词、划分不一致由 E 与 A 先查；预处理或分词不同分别找 A、C。输入相同但预测不同时，E 给 D 样本 ID、两端分数、版本及摘要。D 定位偏差，B/C/D 按模块修复，D 回归后 E 重跑受影响实验。
+
+## 什么时候停止排查？
+
+主线是同权重、同输入、相同位置的关键输出及全量指标对照。若关键点与 logits 均在事先约定的容差内，且没有未解释的预测差异，就记录结果，不必遍历所有层。格式跑分、每层绘图、同时实现多种误差指标和独立总控工具都不是交付前提。
+
+## 文件约定
+
+每次实验单独建目录。NPZ 仅存数值或字符串数组，读取不用 pickle。N 为本次样本数，C 为类别数，G 为固定样本数（默认 8，不超过 N）。
+
+| 文件 | 生成者与内容 |
 | --- | --- |
-| `golden.npz` | 首 G 张预处理后的 `images`、全部类别 `token_ids`、归一化的 `image_features[G,512]` 和 `text_features[C,512]`、原始 `logit_scale`。默认 G=8，样本不足时取全部。 |
-| `predictions.npz` | 测试集原始索引 `sample_ids[N]`、整数 `labels[N]`、字符串 `prompts[C]`、原始 `weights_sha256`、缩放后且未经 softmax 的 `logits[N,C]`。前 G 行对应固定输入。 |
-| `metrics.json` | 记录框架、设备、精度、配置、样本量和准确率，便于归档。 |
-| `weights.npz` | 仅基线按需导出。键为原始 state_dict 键。D 在映射前按 `baseline_torch/run.py` 的 fingerprint 算法核验，保留源参数摘要；映射后另查逐层误差。 |
+| `weights.npz` | A 按需导出。键为原始 state_dict 键；D 校验的源摘要须与基线一致。 |
+| `golden.npz` | A、E 各自生成：前 G 张 `images`、全部 `token_ids`、归一化 `image_features[G,512]`、`text_features[C,512]` 和原始 `logit_scale`。只在对照阶段比较两份结果。 |
+| `predictions.npz` | A、E 各自生成：`sample_ids[N]`、`labels[N]`、`prompts[C]`、`weights_sha256`、`logits[N,C]`。前 G 行与固定样本对应。 |
+| `metrics.json` | A、E 各自记录框架、设备、精度、配置、样本量、源摘要和准确率。 |
+| `intermediate.npz` | D 用 [PyTorch 导出脚本](../baseline_torch/export_features.py) 生成参考；B/C 采集 Jittor 端（待做），D 汇总为同键 NPZ。默认每端只取 00、11 和 proj；排错用 `intermediate-all.npz`。`visual.block.00` 至 `visual.block.11`、`text.block.00` 至 `text.block.11` 均取残差块输出；`visual.proj`、`text.proj` 取归一化前的投影输出。 |
+
+[对照命令](../README.md)只读上述文件。对照时两端必须选择相同的采集模式。逐层工具检查名称、形状和有限值，输出最大与平均绝对误差；不自动核实采集位置、源摘要或数值容差，这些由 D 在验证报告中说明。

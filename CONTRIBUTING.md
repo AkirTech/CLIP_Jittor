@@ -4,15 +4,19 @@
 
 ## 1. 找到自己的分支
 
-| 成员 | 分支 | 主要文件 | 第一件事 |
+| 成员 | 分支 | 负责范围 | 第一次交付 |
 | --- | --- | --- | --- |
-| A · 基线 | `feat/baseline` | `baseline_torch/`、`configs/` | 跑 32 张，私下共享固定样本、原始权重和摘要 |
-| B · 图像 | `feat/vision` | `image_encoder.py`、`transformer.py` | 先把共享 Transformer 单独发 PR，请 C 评审 |
-| C · 文本 | `feat/text` | `text_encoder.py`、分词器 | 对齐 token ID 和因果掩码，再接共享层 |
-| D · 权重 | `feat/weights` | `model.py`、新增 `weights.py` | 核对权重键名和形状，列出缺失项 |
-| E · 评估 | `feat/eval` | `evaluation/`、新增 `jittor_clip/run.py` | 验证指标，再接两端输出做对照 |
+| A · 基线与数据 | `feat/baseline` | `baseline_torch/run.py`、配置、独立图像预处理及环境复现 | 32 张基线与权重，核对独立预处理，再交全量结果和复现记录 |
+| B · 图像与共享层 | `feat/vision` | `image_encoder.py`、`transformer.py` | 共享层单独发 PR 请 C 评审，再交图像编码器 |
+| C · 文本与分词 | `feat/text` | `text_encoder.py`、分词器 | Token ID 与基线一致，再接共享层和 EOT 池化 |
+| D · 架构、集成与验证 | `feat/weights` | 项目架构与接口、`model.py`、权重加载、`verification/` | 交模型接口、加载清单及固定样本误差表；有异常再逐层排查 |
+| E · 下游评估与改进 | `feat/eval` | `jittor_clip/run.py`、`evaluation/` | 交独立评估入口、全量对照表及分歧样例；改进选做 |
 
-表中未写路径的模型文件都在 `jittor_clip/`。每人维护对应测试。改公共接口前先和使用它的人确认，具体尺寸见[接口与联调约定](docs/workflow.md)。
+D 已完成项目目录设计、模块接口约定和协作流程设计，分工表中与后续模型集成分开记录。B、C 各自对照本端首末层及投影，D 负责共用工具和跨模块定位。
+
+表中模型文件位于 `jittor_clip/`。每人维护对应测试。新增文件及交接格式见[接口与联调约定](docs/workflow.md)。
+
+**D 和 E 怎么交接？** D 用同一批张量查“哪一层开始不同”，E 用原图和类别名查“哪些样本分错、准确率差多少”。E 调用 D 的模型，不再写一套权重加载或逐层检查。若预测不同，E 提供样本 ID、两端分数和运行版本；D 复现并定位，相关模块负责人修复。
 
 ## 2. 第一次：克隆并切换
 

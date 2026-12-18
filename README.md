@@ -9,12 +9,25 @@
 - [实验配置](configs/vit_b32_cifar100.json) · [Jittor 编译排查](docs/jittor-setup.md)
 - [论文](https://proceedings.mlr.press/v139/radford21a.html) · [OpenCLIP](https://github.com/mlfoundations/open_clip) · [OpenCLIP 模型配置](https://github.com/mlfoundations/open_clip/blob/v3.2.0/src/open_clip/model_configs/ViT-B-32-quickgelu.json) · [Jittor](https://github.com/Jittor/jittor) · [CIFAR-100](https://www.cs.toronto.edu/~kriz/cifar.html)
 
+## 项目架构与分工
+
+| 目录 | 负责人 | 当前职责与交接 |
+| --- | --- | --- |
+| [baseline_torch/](baseline_torch/) · [configs/](configs/) | A、D | A 定义基线并导出权重、固定输入和全量结果；D 离线重放并导出参考特征 |
+| [jittor_clip/](jittor_clip/) | B、C、D | B 写视觉与共享层，C 写文本与分词，D 装配模型并校验权重 |
+| [verification/](verification/) | D | 对比固定输入下的特征、逐层输出和 logits，定位首次异常 |
+| [evaluation/](evaluation/) | E | 从独立预测统计 Top-1、Top-5、预测一致率，分析分歧样本 |
+| [tests/](tests/) | 全员 | 各模块负责人维护测试，跨模块改动同时验证交接双方 |
+
+**D 验模型，E 评任务。** D 用固定张量隔离模型差异；E 从原图与类别名出发调用同一模型，不能把参考特征用于正式分类。详细的[文件归属与开发顺序](docs/workflow.md)区分了现有工具与待实现入口。
+
 ## 1. 本地检查
 
 从仓库根目录执行。推荐 Linux、Python 3.11，两个框架分别建环境。只需检查共享指标时，安装 NumPy 后运行：
 
 ```bash
-python -m unittest discover -s tests -p 'test_evaluation.py' -v
+python -m unittest discover -s tests -p 'test_consistency.py' -v  # D
+python -m unittest discover -s tests -p 'test_evaluation.py' -v   # E
 ```
 
 ## 2. PyTorch 基线
@@ -58,7 +71,23 @@ python -m unittest discover -s tests -v
 
 ## 4. 结果对照
 
-待 Jittor 生成[相同格式](docs/workflow.md)的结果目录后运行：
+**D · 参考特征导出。** 在 PyTorch 环境使用第 2 步生成的目录。脚本校验源参数摘要，严格加载本地权重，重放固定图文输入并与已保存的归一化特征核对。不重新下载数据或模型。
+
+```bash
+python -m baseline_torch.export_features runs/torch-smoke
+# 仅在需要进一步定位差异时运行：
+python -m baseline_torch.export_features runs/torch-smoke --all-layers
+```
+
+默认写入 `intermediate.npz`，含两端的首末残差块输出和未归一化投影，共 6 项。全层模式另存 `intermediate-all.npz`，共 26 项。默认 CPU，支持 `--device cuda`。已有文件不会被覆盖。
+
+**D · 数值对照。** B/C 完成 Jittor 侧采集后，用同一批输入、同名检查点的两份中间特征计算各层最大和平均绝对误差：
+
+```bash
+python -m verification.compare_layers runs/torch-smoke/intermediate.npz runs/jittor-smoke/intermediate.npz
+```
+
+**E · 整体对照。** 待 Jittor 独立评估入口生成[相同格式](docs/workflow.md)的结果目录后运行：
 
 ```bash
 python -m evaluation.compare runs/torch-full runs/jittor-full
