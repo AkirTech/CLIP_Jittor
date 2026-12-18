@@ -6,29 +6,14 @@ from pathlib import Path
 
 import numpy as np
 
+from verification.golden import compare_golden
+from verification.compare_layers import errors
+
 from .metrics import topk
 
 
-def errors(a, b):
-    if a.shape != b.shape or not a.size:
-        raise ValueError(f"无法比较形状 {a.shape} 和 {b.shape}")
-    delta = np.abs(a.astype(np.float64) - b.astype(np.float64))
-    if not np.isfinite(delta).all():
-        raise ValueError("输出包含 NaN 或 Inf")
-    return {"max_abs": float(delta.max()), "mean_abs": float(delta.mean())}
-
-
 def compare(reference, candidate):
-    with np.load(reference / "golden.npz") as a, np.load(candidate / "golden.npz") as b:
-        for key in ("images", "token_ids"):
-            if not np.array_equal(a[key], b[key]):
-                raise ValueError(f"固定输入不一致：{key}")
-        golden = {key: errors(a[key], b[key]) for key in ("image_features", "text_features")}
-        n = len(a["images"])
-        c = len(a["token_ids"])
-        if a["image_features"].shape[0] != n or a["text_features"].shape[0] != c:
-            raise ValueError("固定输入与对应特征的数量不一致")
-
+    # 固定样本由 D 的验证模块检查；这里仅汇总，保持已有输出字段。
     with np.load(reference / "predictions.npz") as a, np.load(candidate / "predictions.npz") as b:
         for key in ("sample_ids", "labels", "prompts", "weights_sha256"):
             if not np.array_equal(a[key], b[key]):
@@ -38,9 +23,7 @@ def compare(reference, candidate):
         ref, test = topk(x, a["labels"]), topk(y, b["labels"])
         if x.shape != (len(a["sample_ids"]), len(a["prompts"])):
             raise ValueError("样本或提示词数量与 logits 不匹配")
-        if n > len(x) or c != x.shape[1]:
-            raise ValueError("固定输入与预测结果的数量不匹配")
-        golden["logits"] = errors(x[:n], y[:n])
+        golden = compare_golden(reference, candidate, x, y)
         return {
             "samples": len(x),
             "golden": golden,

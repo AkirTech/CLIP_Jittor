@@ -1,7 +1,6 @@
 """用 OpenCLIP 在 CIFAR-100 test 上评估，并导出跨框架对照数据。"""
 
 import argparse
-import hashlib
 import json
 import platform
 from pathlib import Path
@@ -13,18 +12,9 @@ import torchvision
 from torch.utils.data import DataLoader, Subset
 
 from evaluation.metrics import topk
+from verification.weights import fingerprint
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/vit_b32_cifar100.json"
-
-
-def fingerprint(state):
-    """摘要基于转换前的模型参数，不依赖文件名、压缩格式或字典插入顺序。"""
-    digest = hashlib.sha256()
-    for name in sorted(state):
-        value = state[name]
-        digest.update(f"{name}:{value.dtype}:{value.shape}:".encode())
-        digest.update(value.tobytes())
-    return digest.hexdigest()
 
 
 @torch.inference_mode()
