@@ -66,13 +66,20 @@ class TestTransformer(unittest.TestCase):
         rng = np.random.RandomState(0)
         x = rng.normal(size=(2, 5, 8)).astype(np.float32)
         changed = x.copy()
-        changed[:, 4, :] += 1.0
+        # 只改一个特征维度：整行加同一常数会被 LayerNorm 减均值抵消，测不出掩码。
+        changed[:, 4, 3] += 1.0
         mask = jt.array(np.triu(np.full((5, 5), -np.inf, dtype=np.float32), 1))
-        a = model(jt.array(x), mask).numpy()
-        b = model(jt.array(changed), mask).numpy()
-        self.assertTrue(np.isfinite(a).all())
-        np.testing.assert_allclose(a[:, :4], b[:, :4], atol=1e-5)
-        self.assertFalse(np.allclose(a[:, 4], b[:, 4]))
+
+        masked_a = model(jt.array(x), mask).numpy()
+        masked_b = model(jt.array(changed), mask).numpy()
+        self.assertTrue(np.isfinite(masked_a).all())
+        np.testing.assert_allclose(masked_a[:, :4], masked_b[:, :4], atol=1e-5)
+        self.assertFalse(np.allclose(masked_a[:, 4], masked_b[:, 4]))
+
+        # 无掩码对照：同一扰动应影响此前位置，证明扰动未被 LayerNorm 抵消。
+        free_a = model(jt.array(x)).numpy()
+        free_b = model(jt.array(changed)).numpy()
+        self.assertFalse(np.allclose(free_a[:, :4], free_b[:, :4]))
 
     def test_rejects_bad_input(self):
         import jittor as jt

@@ -51,8 +51,8 @@ class ResidualAttentionBlock(nn.Module):
 class Transformer(nn.Module):
     """共享 Transformer，输入输出 `[batch, length, width]`，不加位置编码。
 
-    残差块按接口约定输出 NLD（`[batch, length, width]`）；基线 PyTorch 检查点
-    记录的是 LND（`[length, batch, width]`），采集逐层特征对比时需转置对齐。
+    残差块输出 NLD（`[batch, length, width]`）；当前基线 OpenCLIP 3.2.0 的
+    Transformer 也使用 NLD 布局，逐层特征对比无需转置。
     """
 
     def __init__(self, width: int, layers: int, heads: int):
