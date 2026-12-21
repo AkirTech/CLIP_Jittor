@@ -55,6 +55,13 @@ class TestExportFeatures(unittest.TestCase):
                     np.testing.assert_allclose(data[k], full[k])
             with self.assertRaises(FileExistsError):
                 export_features(root)
+            with patch("open_clip.create_model", return_value=small_clip()):
+                separate = export_features(root, output_dir=root / "ref", all_layers=True)
+            self.assertEqual(separate, root / "ref" / "intermediate-all.npz")
+            with np.load(separate, allow_pickle=False) as data:
+                self.assertEqual(set(data.files), set(full))
+            with self.assertRaises(FileExistsError):
+                export_features(root, output_dir=root / "ref", all_layers=True)
             np.savez(root / "weights.npz", invalid=[0])
             with self.assertRaisesRegex(ValueError, "摘要"):
                 export_features(root, all_layers=True)

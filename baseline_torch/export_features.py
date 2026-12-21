@@ -39,9 +39,9 @@ def capture(model, images, token_ids, *, all_layers=False):
     return features
 
 
-def export_features(run_dir, *, all_layers=False, device="cpu"):
+def export_features(run_dir, *, all_layers=False, device="cpu", output_dir=None):
     filename = "intermediate-all.npz" if all_layers else "intermediate.npz"
-    output = run_dir / filename
+    output = (run_dir if output_dir is None else output_dir) / filename
     if output.exists():
         raise FileExistsError(f"拒绝覆盖已有文件：{output}")
     info = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
@@ -66,6 +66,7 @@ def export_features(run_dir, *, all_layers=False, device="cpu"):
             normalized = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
             np.testing.assert_allclose(normalized, golden[key], atol=1e-4, rtol=1e-4,
                                        equal_nan=False, err_msg=f"重放结果不匹配：{key}")
+    output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as stream:
         np.savez(stream, **features)
     return output
@@ -74,7 +75,9 @@ def export_features(run_dir, *, all_layers=False, device="cpu"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="带 --export-weights 的基线实验目录")
+    parser.add_argument("--output-dir", type=Path, help="另存参考特征，默认写入基线目录")
     parser.add_argument("--all-layers", action="store_true", help="额外保留两端所有残差块输出")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     args = parser.parse_args()
-    print(export_features(args.run_dir, all_layers=args.all_layers, device=args.device))
+    print(export_features(args.run_dir, all_layers=args.all_layers, device=args.device,
+                          output_dir=args.output_dir))

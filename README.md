@@ -2,7 +2,7 @@
 
 用 Jittor 迁移 CLIP 的零样本图像分类推理流程，与 PyTorch / OpenCLIP 在 CIFAR-100 测试集上逐项对照。使用公开权重，不重新预训练。
 
-**当前状态：初始化。** 已有基线运行与导出脚本、NumPy 评估工具、Jittor 双编码器装配和部分算子。尚未完成两个编码器、参数映射及独立 Jittor 评估入口。离线测试使用随机权重或合成张量，不代表预训练模型准确率。
+**当前进度**　Jittor 双编码器已接通，支持从本地 NPZ 严格加载参数，并用固定样本对照 OpenCLIP。参见 [D 的验证记录与 E 的接入示例](docs/integration.md)。独立图像预处理和全量 Jittor 评估入口待完成。
 
 - **[组员从这里开始：分支、提交与 PR](CONTRIBUTING.md)** · [AI 协作规则](AGENTS.md)
 - [接口和联调顺序](docs/workflow.md) · [实验记录与提交清单](docs/records.md)
@@ -55,36 +55,39 @@ deactivate
 python3.11 -m venv .venv-jittor
 source .venv-jittor/bin/activate
 python -m pip install -r requirements-jittor.txt
+# 若已按第 2 步安装 OpenCLIP，可只复用它随包提供的 BPE 词表文件。
+export CLIP_BPE_PATH="$PWD/.venv-torch/lib/python3.11/site-packages/open_clip/bpe_simple_vocab_16e6.txt.gz"
 python -m unittest discover -s tests -v
 ```
 
 首次导入需要 C++ 编译器和 Python 开发头文件。若遇到找不到 python-config 或 GCC 编译失败，见[排查记录](docs/jittor-setup.md)。测试按环境跳过未安装的框架，请确认本环境对应的测试没有被跳过。
 
-图像和文本同学各自维护独立的文件与测试，不需要同时修改装配入口：
+也可将 `CLIP_BPE_PATH` 指向单独提供的原版词表。仅运行合成数据单测时可不设置，此时会跳过原版词表测试。Jittor 推理环境无需安装 PyTorch 或 OpenCLIP。
 
 | 文件 | 职责 |
 | --- | --- |
-| [image_encoder.py](jittor_clip/image_encoder.py) | 视觉分支，已有图块展开、CLS 与位置编码拼装 |
-| [text_encoder.py](jittor_clip/text_encoder.py) | 文本分支，已有因果掩码 |
-| [transformer.py](jittor_clip/transformer.py) | 共享算子，已有 QuickGELU |
-| [model.py](jittor_clip/model.py) | 注入两个编码器，归一化、缩放并计算相似度 |
+| [image_encoder.py](jittor_clip/image_encoder.py) | 视觉分支，取 CLS 位置并投影 |
+| [tokenizer.py](jittor_clip/tokenizer.py)、[text_encoder.py](jittor_clip/text_encoder.py) | 字节级 BPE、因果掩码、EOT 池化和文本投影 |
+| [transformer.py](jittor_clip/transformer.py) | 双塔共用的残差块与 QuickGELU |
+| [weights.py](jittor_clip/weights.py)、[model.py](jittor_clip/model.py) | 参数映射与回读，创建双塔模型，归一化、缩放并计算相似度 |
 
 ## 4. 结果对照
 
-**D · 参考特征导出。** 在 PyTorch 环境使用第 2 步生成的目录。脚本校验源参数摘要，严格加载本地权重，重放固定图文输入并与已保存的归一化特征核对。不重新下载数据或模型。
+**D · 固定样本回归。** 从仓库根目录运行。下例使用第 2 步生成的基线目录，也可将 `BASE` 设为已收到的 `full_local`。两个命令分别使用各自的解释器，输出写入新目录，保留基线原件。
 
 ```bash
-python -m baseline_torch.export_features runs/torch-smoke
-# 仅在需要进一步定位差异时运行：
-python -m baseline_torch.export_features runs/torch-smoke --all-layers
+BASE=runs/torch-smoke
+RUN=runs/d-check
+.venv-torch/bin/python -m baseline_torch.export_features "$BASE" --output-dir "$RUN/reference"
+.venv-jittor/bin/python -m jittor_clip.verify "$BASE" --reference-dir "$RUN/reference" --output "$RUN/jittor"
 ```
 
-默认写入 `intermediate.npz`，含两端的首末残差块输出和未归一化投影，共 6 项。全层模式另存 `intermediate-all.npz`，共 26 项。默认 CPU，支持 `--device cuda`。已有文件不会被覆盖。
+默认对照 6 个中间检查点、归一化特征及固定行 logits。查看 `$RUN/jittor/parameters.json` 和 `$RUN/jittor/report.json`。任一元素超限或 Top-1 不一致时，命令保留报告并以非零状态退出。若需定位，换用新的 `RUN`，两个命令都加 `--all-layers`，对照全部 26 个中间检查点。
 
-**D · 数值对照。** B/C 完成 Jittor 侧采集后，用同一批输入、同名检查点的两份中间特征计算各层最大和平均绝对误差：
+**D · 单独复查中间层。** 下面的命令只需 NumPy，按名称报告最大和平均绝对误差。
 
 ```bash
-python -m verification.compare_layers runs/torch-smoke/intermediate.npz runs/jittor-smoke/intermediate.npz
+python -m verification.compare_layers "$RUN/reference/intermediate.npz" "$RUN/jittor/intermediate.npz"
 ```
 
 **E · 整体对照。** 待 Jittor 独立评估入口生成[相同格式](docs/workflow.md)的结果目录后运行：
