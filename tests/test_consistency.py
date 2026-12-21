@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from verification.compare_layers import compare_layers
+from verification.compare_layers import compare_layers, errors
 from verification.golden import compare_golden
 from verification.weights import fingerprint
 
@@ -42,6 +42,16 @@ class TestConsistency(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "layer|extra"):
                     compare_layers(a, b)
 
+    def test_tolerance_is_elementwise_and_relative_to_reference(self):
+        ref = np.array([0., 300., 0., 1.])
+        other = np.array([1e-4, 300.001, -1.1e-4, 1.0003])
+        report = errors(ref, other, atol=1e-4, rtol=1e-4)
+        self.assertEqual(report["exceeded"], 2)
+        self.assertEqual(report["shape"], [4])
+        for invalid in (np.inf, np.nan, -1):
+            with self.assertRaisesRegex(ValueError, "容差"):
+                errors(ref, other, atol=invalid)
+
     def test_fixed_batch_ignores_later_rows(self):
         for path in (self.ref, self.test):
             np.savez(path / "golden.npz", images=[[1.]], token_ids=[[1], [2]],
@@ -51,6 +61,11 @@ class TestConsistency(unittest.TestCase):
         other[1] = 0
         result = compare_golden(self.ref, self.test, scores, other)
         self.assertEqual(result["logits"]["max_abs"], 0.)
+        other[0, 1] = 5e-4
+        result = compare_golden(self.ref, self.test, scores, other,
+                                atol=1e-4, logits_atol=1e-3)
+        self.assertEqual(result["logits"]["exceeded"], 0)
+        self.assertEqual(result["image_features"]["atol"], 1e-4)
         with self.assertRaisesRegex(ValueError, "数量"):
             compare_golden(self.ref, self.test, scores, other[:, :1])
 

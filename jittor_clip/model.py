@@ -3,6 +3,10 @@
 import jittor as jt
 from jittor import nn
 
+from .image_encoder import ImageEncoder
+from .text_encoder import TextEncoder
+from .weights import load_weights
+
 
 class CLIP(nn.Module):
     def __init__(self, image_encoder, text_encoder, logit_scale):
@@ -22,3 +26,13 @@ class CLIP(nn.Module):
 
     def execute(self, images, token_ids):
         return self.compute_logits(self.encode_image(images), self.encode_text(token_ids))
+
+
+def create_model(model_name, weights, *, expected_sha256=None):
+    """从本地 NPZ 创建推理模型。可传入基线摘要，加载清单见 model.load_report。"""
+    if model_name != "ViT-B-32-quickgelu":
+        raise ValueError(f"不支持的模型：{model_name}")
+    model = CLIP(ImageEncoder(), TextEncoder(), jt.zeros(1, dtype=jt.float32))
+    model.load_report = load_weights(model, weights, expected_sha256=expected_sha256)
+    model.eval()
+    return model
