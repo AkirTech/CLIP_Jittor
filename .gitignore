@@ -226,6 +226,7 @@ __marimo__/
 /refs/
 /.venv-*/
 /data/
+/full_local/
 /weights/
 /runs/
 /submission/

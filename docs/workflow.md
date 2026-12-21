@@ -21,13 +21,13 @@ D 已完成目录划分、模块边界、接口和协作流程设计。后续 D 
 ### A、B、C → D
 
 - **A** 维护 `configs/`、`baseline_torch/run.py`，负责基线环境复现、独立图像预处理及输入对照（待做）。按测试集原序、Bicubic 缩放和 CLIP 归一化处理。A 只导出源参数，不做 Jittor 参数映射。
-- **B** 维护 `jittor_clip/image_encoder.py`。目标：`ImageEncoder.execute(images)` 接收 FP32 `[B,3,224,224]`，将 49 个 patch 加 1 个 CLS，无因果掩码，输出 `[B,512]`。
-- **C** 维护 `jittor_clip/text_encoder.py` 和分词器（待做）。目标：`TextEncoder.execute(token_ids)` 接收整数 `[C,77]`，使用因果掩码，取 EOT 而非最后一个 padding，输出 `[C,512]`。
-- **B 实现、C 评审** `jittor_clip/transformer.py`。目标：`Transformer(width, layers, heads)`、`execute(x, mask=None)`，输入输出 `[batch,length,width]`，加性 mask 为 `[length,length]`。图像和文本复用代码，不共享参数。
+- **B** 维护 `jittor_clip/image_encoder.py`。`ImageEncoder.execute(images)` 接收 FP32 `[B,3,224,224]`，将 49 个 patch 加 1 个 CLS，无因果掩码，输出 `[B,512]`。
+- **C** 维护 `jittor_clip/text_encoder.py` 和 `jittor_clip/tokenizer.py`。`TextEncoder.execute(token_ids)` 接收整数 `[C,77]`，使用因果掩码，取 EOT 位置，输出 `[C,512]`。
+- **B 实现、C 评审** `jittor_clip/transformer.py`。`Transformer(width, layers, heads)` 的 `execute(x, mask=None)` 输入输出为 `[batch,length,width]`，加性 mask 为 `[length,length]`。图像和文本复用代码，不共享参数。
 
 ### D → E
 
-两端编码器只做投影，不归一化。D 在 `jittor_clip/model.py` 的 `CLIP` 统一做 L2 归一化，对原始 `logit_scale` 只取一次指数。以下为集成后 E 的调用约定，**工厂函数和加载器待做**：
+两端编码器返回投影。D 在 `jittor_clip/model.py` 的 `CLIP` 统一做 L2 归一化，对原始 `logit_scale` 只取一次指数。E 通过以下接口计算得分，完整示例见[接入与验证记录](integration.md)。
 
 ```python
 from jittor_clip.model import create_model
@@ -39,11 +39,11 @@ image_features = model.encode_image(images)   # [B,512]，每批计算
 logits = model.compute_logits(image_features, text_features)  # [B,C]，未做 softmax
 ```
 
-| 负责人 | 现有模块 | 待做 |
+| 负责人 | 模块 | 用途与进度 |
 | --- | --- | --- |
-| D | `jittor_clip/model.py`、`verification/weights.py`（源摘要） | `jittor_clip/weights.py` 映射与严格加载、`create_model` 工厂 |
-| D | `baseline_torch/export_features.py`、`verification/golden.py`、`verification/compare_layers.py` | 约定 Jittor 采集位置，复用 B/C 测试导出的特征；不要求另写总控脚本 |
-| E | `evaluation/metrics.py`、`evaluation/compare.py` | `jittor_clip/run.py` 组织独立推理；补充分歧样例、可视化与可选性能测试 |
+| D | `jittor_clip/model.py`、`jittor_clip/weights.py`、`verification/weights.py` | 创建模型、计算源摘要、严格映射、加载与回读 |
+| D | `baseline_torch/export_features.py`、`jittor_clip/verify.py`、`verification/` | 在各自框架中采集检查点，用 NumPy 对照固定样本 |
+| E | `evaluation/metrics.py`、`evaluation/compare.py` | 待完成 `jittor_clip/run.py` 独立推理、分歧样例和可视化 |
 
 D 的 PyTorch 采集脚本仅在基线环境运行。D 的摘要和对照工具只用 NumPy，不能从基线脚本导入框架依赖。E 的正式推理只调用 A、C 的独立输入处理与 D 的模型，不依赖 PyTorch、torchvision 或 OpenCLIP。
 
@@ -69,6 +69,6 @@ D 的 PyTorch 采集脚本仅在基线环境运行。D 的摘要和对照工具�
 | `golden.npz` | A、E 各自生成：前 G 张 `images`、全部 `token_ids`、归一化 `image_features[G,512]`、`text_features[C,512]` 和原始 `logit_scale`。只在对照阶段比较两份结果。 |
 | `predictions.npz` | A、E 各自生成：`sample_ids[N]`、`labels[N]`、`prompts[C]`、`weights_sha256`、`logits[N,C]`。前 G 行与固定样本对应。 |
 | `metrics.json` | A、E 各自记录框架、设备、精度、配置、样本量、源摘要和准确率。 |
-| `intermediate.npz` | D 用 [PyTorch 导出脚本](../baseline_torch/export_features.py) 生成参考；B/C 采集 Jittor 端（待做），D 汇总为同键 NPZ。默认每端只取 00、11 和 proj；排错用 `intermediate-all.npz`。`visual.block.00` 至 `visual.block.11`、`text.block.00` 至 `text.block.11` 均取残差块输出；`visual.proj`、`text.proj` 取归一化前的投影输出。 |
+| `intermediate.npz` | D 用 [PyTorch 导出脚本](../baseline_torch/export_features.py) 和 [Jittor 校验脚本](../jittor_clip/verify.py) 分别采集。默认每端只取 00、11 和 proj，排错用 `intermediate-all.npz`。`visual.block.00` 至 `visual.block.11`、`text.block.00` 至 `text.block.11` 均取残差块输出。`visual.proj`、`text.proj` 取归一化前的投影输出。 |
 
-[对照命令](../README.md)只读上述文件。对照时两端必须选择相同的采集模式。逐层工具检查名称、形状和有限值，输出最大与平均绝对误差；不自动核实采集位置、源摘要或数值容差，这些由 D 在验证报告中说明。
+按 [README](../README.md) 运行固定样本回归。两端选择相同的采集模式。D 的验证目录另存固定输入的 `golden.npz`、`logits.npy`、加载清单 `parameters.json` 和容差判定 `report.json`。这些文件只供验证，E 应从原图和原始类别独立生成完整评估目录。单独运行 `verification.compare_layers` 只检查名称、形状、有限值及绝对误差。
