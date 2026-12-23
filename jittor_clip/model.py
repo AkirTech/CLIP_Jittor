@@ -18,8 +18,13 @@ class CLIP(nn.Module):
     def encode_image(self, images):
         return jt.normalize(self.image_encoder(images), dim=1, eps=1e-12)
 
-    def encode_text(self, token_ids):
-        return jt.normalize(self.text_encoder(token_ids), dim=1, eps=1e-12)
+    def encode_text(self, token_ids, *, short_text=None):
+        """默认走完整上下文。short_text 可为 "auto" 或足以保留整批 EOT 的长度。"""
+        if short_text is None:
+            features = self.text_encoder(token_ids)
+        else:
+            features = self.text_encoder(token_ids, short_text=short_text)
+        return jt.normalize(features, dim=1, eps=1e-12)
 
     def compute_logits(self, image_features, text_features):
         return nn.matmul_transpose(self.logit_scale.exp() * image_features, text_features)

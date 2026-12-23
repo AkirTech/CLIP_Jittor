@@ -41,10 +41,11 @@ from matplotlib.figure import Figure
 
 from evaluation.compare import compare as compare_runs
 from evaluation.data import build_prompts, load_cifar100_test, preprocess_image
+from jittor_clip.run import (CONTEXT_LENGTH, add_short_text_argument,
+                             parse_short_text, prompt_length)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs/vit_b32_cifar100.json"
-CONTEXT_LENGTH = 77
 MODE_COLORS = {"baseline": "#4c78a8", "candidate": "#54a24b"}
 
 # CIFAR-100 的 100 个细分类别，顺序与数据集 meta 的 fine_label_names 一致。
@@ -160,7 +161,8 @@ class JittorPredictor:
     is_demo = False
     label = "Jittor 模型"
 
-    def __init__(self, weights_path, data_root=None, device="cpu", class_names=None):
+    def __init__(self, weights_path, data_root=None, device="cpu", class_names=None,
+                 short_text=None):
         import jittor as jt
         from jittor_clip.model import create_model
         from jittor_clip.tokenizer import tokenize
@@ -180,9 +182,23 @@ class JittorPredictor:
             raise ValueError(
                 f"分词结果形状应为 ({len(prompts)}, {CONTEXT_LENGTH})，实际为 {tokens.shape}"
             )
+        self.tokens = tokens
         self.model = create_model(model_name=config["model"], weights=weights_path)
         self.model.eval()
-        self.text_features = self.model.encode_text(jt.array(tokens))
+        self._text_cache = {}
+        self.set_text_length(short_text)
+
+    def set_text_length(self, short_text):
+        """同一权重和设备只加载一次，切换长度时复用该长度的类别特征。"""
+        length = prompt_length(self.tokens, short_text)
+        if length not in self._text_cache:
+            with self.jt.no_grad():
+                self._text_cache[length] = self.model.encode_text(
+                    self.jt.array(self.tokens),
+                    short_text=None if length == CONTEXT_LENGTH else length,
+                )
+        self.text_features = self._text_cache[length]
+        self.label = f"Jittor 模型 · 文本 {length} 位"
 
     def _saliency_grid(self, pixels, top_id):
         """对 Top-1 类别的 logit 求输入图像梯度，取绝对值池化成 7×7 网格。
@@ -315,7 +331,7 @@ def _pick_ui_font(root):
 # ============================================================================== 界面
 
 class ClipApp:
-    def __init__(self, root, weights_path="", device="cpu", image_path=None):
+    def __init__(self, root, weights_path="", device="cpu", image_path=None, short_text=None):
         self.root = root
         self.root.title("CLIP_Jittor · CIFAR-100 图像分类演示")
         self.root.geometry("1240x900")
@@ -348,6 +364,8 @@ class ClipApp:
 
         self.weights_var = tk.StringVar(value=str(weights_path) if weights_path else "")
         self.device_var = tk.StringVar(value=device)
+        self.short_text_var = tk.BooleanVar(value=short_text is not None)
+        self.text_length_var = tk.StringVar(value=str(short_text or "auto"))
         self.status_var = tk.StringVar(value="就绪")
         self.result_var = tk.StringVar(value="等待输入")
         self.prob_var = tk.StringVar(value="")
@@ -463,6 +481,17 @@ class ClipApp:
         ttk.Label(settings, text="留空 = 占位演示（分数为假）",
                   style="Subtitle.TLabel").grid(row=1, column=2, columnspan=2, sticky="w",
                                                 padx=(6, 0), pady=1)
+        text_row = ttk.Frame(settings)
+        text_row.grid(row=2, column=0, columnspan=4, sticky="w", pady=2)
+        length_box = ttk.Combobox(text_row, textvariable=self.text_length_var,
+                                  values=("auto", "10", "12", "16", "32"), width=6,
+                                  state="normal" if self.short_text_var.get() else "disabled")
+        ttk.Checkbutton(text_row, text="短提示词加速", variable=self.short_text_var,
+                        command=lambda: length_box.configure(
+                            state="normal" if self.short_text_var.get() else "disabled")
+                        ).pack(side="left")
+        ttk.Label(text_row, text="计算长度").pack(side="left", padx=(14, 6))
+        length_box.pack(side="left")
 
         # ---- 操作按钮 ----
         button_row = ttk.Frame(left)
@@ -661,7 +690,7 @@ class ClipApp:
         self.status_var.set("就绪")
 
     # ---------------------------------------------------------------- 推理流程
-    def _resolve_predictor(self, weights_text, device):
+    def _resolve_predictor(self, weights_text, device, short_text=None):
         """路径留空 -> 占位后端；填写了权重 -> 构建或复用 Jittor 后端。"""
         text = str(weights_text).strip()
         if not text:
@@ -671,8 +700,10 @@ class ClipApp:
             raise FileNotFoundError(f"权重文件不存在：{path}")
         key = (str(path.resolve()), device)
         if key not in self.predictor_cache:
-            self.predictor_cache[key] = JittorPredictor(path, device=device,
-                                                         class_names=self.class_names)
+            self.predictor_cache[key] = JittorPredictor(
+                path, device=device, class_names=self.class_names, short_text=short_text)
+        else:
+            self.predictor_cache[key].set_text_length(short_text)
         return self.predictor_cache[key]
 
     def _start_prediction(self):
@@ -696,7 +727,9 @@ class ClipApp:
         predictor = None
         if str(weights_text).strip():
             try:
-                predictor = self._resolve_predictor(weights_text, device)
+                short_text = (parse_short_text(self.text_length_var.get().strip())
+                              if self.short_text_var.get() else None)
+                predictor = self._resolve_predictor(weights_text, device, short_text)
             except Exception as exc:  # 后端异常不让界面崩掉
                 self._show_error(request_id, exc, image_path)
                 return
@@ -1076,6 +1109,7 @@ def main(argv=None):
     parser.add_argument("--weights", type=Path, default=None,
                         help="Jittor 权重文件；不传时若 runs/jittor-full/weights.npz 存在则用它，否则占位演示")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    add_short_text_argument(parser)
     parser.add_argument("--image", type=Path, help="启动后立即预测这张图片")
     parser.add_argument("--demo", action="store_true", help="强制使用占位演示后端")
     args = parser.parse_args(argv)
@@ -1094,7 +1128,8 @@ def main(argv=None):
         if default_weights.is_file():
             weights_text = str(default_weights)
 
-    app = ClipApp(root, weights_path=weights_text, device=args.device, image_path=args.image)
+    app = ClipApp(root, weights_path=weights_text, device=args.device, image_path=args.image,
+                  short_text=args.short_text)
     root.mainloop()
 
 

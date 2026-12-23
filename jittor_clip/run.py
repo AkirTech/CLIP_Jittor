@@ -3,13 +3,13 @@
 从 CIFAR-100 原图和类别名重新生成输入与预测，不读取基线导出的图像张量、Token ID、
 特征或预测；固定样本只用于 D 的一致性验证，不参与正式分类。
 
-模型由 D 的 `jittor_clip.model.create_model` 提供，分词由 C 的 `jittor_clip.tokenizer`
-提供。两者尚未合并进 main 时用延迟导入给出明确提示，交付后可以把 `load_model` 和
-`load_tokenizer` 换成模块级导入。
+使用 --short-text 自动裁去公共尾部补零，或用 --short-text 10 指定计算长度。
+不传开关时保留 77 位。两种模式均保存完整 Token ID，便于校验一致性。
 """
 
 import argparse
 import json
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -21,6 +21,33 @@ from verification.weights import fingerprint
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/vit_b32_cifar100.json"
 CONTEXT_LENGTH = 77
+
+
+def parse_short_text(value):
+    if value == "auto":
+        return value
+    if not value.isdecimal() or not 2 <= int(value) <= CONTEXT_LENGTH:
+        raise ValueError(f"文本长度应为 auto 或 2 到 {CONTEXT_LENGTH} 之间的整数")
+    return int(value)
+
+
+def add_short_text_argument(parser):
+    parser.add_argument("--short-text", nargs="?", const="auto", type=parse_short_text,
+                        metavar="N", help="只裁公共尾部补零。省略 N 时自动选长，默认关闭（77 位）")
+
+
+def prompt_length(token_ids, short_text):
+    """在 NumPy 输入上解析本批长度，供评估记录和演示界面使用。"""
+    if short_text is None:
+        return CONTEXT_LENGTH
+    used = int(np.nonzero(token_ids)[1].max(initial=-1)) + 1
+    if used < 2:
+        raise ValueError("提示词缺少有效的起止标记")
+    if short_text == "auto":
+        return used
+    if short_text < used:
+        raise ValueError(f"指定长度 {short_text} 不足，本批提示词至少需要 {used} 个位置")
+    return short_text
 
 
 class _LazyArchive(Mapping):
@@ -112,10 +139,15 @@ def evaluate(model, dataset, config, args, digest):
         raise ValueError(
             f"分词结果形状应为 ({len(prompts)}, {CONTEXT_LENGTH})，实际为 {token_ids.shape}"
         )
-    # 同一套提示词只算一次文本特征。
-    text_features = np.asarray(
-        _to_numpy(model.encode_text(jt.array(token_ids))), dtype=np.float32
-    )
+    # 保留完整 Token ID 供跨框架对照，仅缩短模型内部计算。计时包含取回 NumPy 结果。
+    short_text = getattr(args, "short_text", None)
+    text_length = prompt_length(token_ids, short_text)
+    start_time = time.perf_counter()
+    with jt.no_grad():
+        ids = jt.array(token_ids)
+        text = model.encode_text(ids, short_text=None if short_text is None else text_length)
+        text_features = np.asarray(_to_numpy(text), dtype=np.float32)
+    text_encode_ms = (time.perf_counter() - start_time) * 1000
 
     scores, labels = [], []
     golden_images = golden_features = None
@@ -144,6 +176,8 @@ def evaluate(model, dataset, config, args, digest):
         logit_scale=raw_logit_scale(model),
         framework=f"jittor {getattr(jt, '__version__', 'unknown')}",
         runtime={"device": args.device, "tokenizer": "jittor_clip.tokenizer",
+                 "short_text": short_text, "text_length": text_length,
+                 "text_encode_ms": text_encode_ms,
                  "numpy": np.__version__},
         config=config,
     )
@@ -160,6 +194,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="新的实验目录")
     parser.add_argument("--limit", type=int, help="仅评估前 N 张，默认完整测试集")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    add_short_text_argument(parser)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("输出目录已存在，请更换 --output 以保留之前的实验")

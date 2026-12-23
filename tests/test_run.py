@@ -1,5 +1,6 @@
 """E 的测试：数据管道与产物落盘在纯 NumPy 环境即可验证，端到端推理需要 Jittor。"""
 
+import argparse
 import importlib.util
 import json
 import pickle
@@ -11,7 +12,8 @@ import numpy as np
 
 from evaluation.data import CIFAR100Test, build_prompts, load_cifar100_test, preprocess
 from evaluation.report import save_run
-from jittor_clip.run import raw_logit_scale, source_digest
+from jittor_clip.run import (add_short_text_argument, parse_short_text, prompt_length,
+                             raw_logit_scale, source_digest)
 from verification.weights import fingerprint
 
 
@@ -71,6 +73,23 @@ class TestCIFAR100(unittest.TestCase):
 
 
 class TestPrompts(unittest.TestCase):
+    def test_short_text_option(self):
+        parser = argparse.ArgumentParser()
+        add_short_text_argument(parser)
+        self.assertIsNone(parser.parse_args([]).short_text)
+        self.assertEqual(parser.parse_args(["--short-text"]).short_text, "auto")
+        self.assertEqual(parser.parse_args(["--short-text", "10"]).short_text, 10)
+        for invalid in ("1", "-2", "78", "3.5", "ten"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_short_text(invalid)
+        tokens = np.zeros((2, 77), np.int32)
+        tokens[0, 9] = tokens[1, 7] = 49407
+        self.assertEqual(prompt_length(tokens, None), 77)
+        self.assertEqual(prompt_length(tokens, "auto"), 10)
+        self.assertEqual(prompt_length(tokens, 12), 12)
+        with self.assertRaisesRegex(ValueError, "至少需要 10"):
+            prompt_length(tokens, 9)
+
     def test_template_and_underscore(self):
         prompts = build_prompts(["apple", "road_side"], "a photo of a {class_name}.")
         self.assertEqual(prompts, ["a photo of a apple.", "a photo of a road side."])
@@ -220,7 +239,8 @@ class TestEvaluate(unittest.TestCase):
             def eval(self):
                 return self
 
-            def encode_text(self, token_ids):
+            def encode_text(self, token_ids, *, short_text=None):
+                self.text_length = short_text
                 return jt.ones((token_ids.shape[0], 4)).float32() / 2.0
 
             def encode_image(self, images):
@@ -230,9 +250,10 @@ class TestEvaluate(unittest.TestCase):
                 return jt.matmul(image_features, text_features.transpose(0, 1))
 
         originals = (run_module.load_tokenizer, run_module.load_model)
-        run_module.load_tokenizer = lambda: (
-            lambda prompts, context_length: np.zeros((len(prompts), context_length), np.int32)
-        )
+        tokens = np.zeros((len(names), 77), dtype=np.int32)
+        tokens[:, 0] = 49406
+        tokens[:, 9] = 49407
+        run_module.load_tokenizer = lambda: lambda prompts, context_length: tokens
         run_module.load_model = lambda config, weights: Stub()
         self.addCleanup(lambda: setattr(run_module, "load_tokenizer", originals[0]))
         self.addCleanup(lambda: setattr(run_module, "load_model", originals[1]))
@@ -240,9 +261,21 @@ class TestEvaluate(unittest.TestCase):
         args = type("Args", (), {"limit": 4, "output": root / "run", "device": "cpu"})()
         config = {"model": "ViT-B-32-quickgelu", "prompt": "a photo of a {class_name}.",
                   "batch_size": 2, "golden_size": 1}
-        summary = run_module.evaluate(Stub(), dataset, config, args, "digest")
+        model = Stub()
+        summary = run_module.evaluate(model, dataset, config, args, "digest")
+        self.assertIsNone(model.text_length)
+        self.assertEqual(summary["runtime"]["text_length"], 77)
         self.assertEqual(summary["samples"], 4)
         with np.load(root / "run" / "golden.npz") as archive:
             self.assertEqual(archive["images"].shape, (1, 3, 224, 224))
             self.assertEqual(archive["image_features"].shape, (1, 4))
             self.assertEqual(archive["token_ids"].shape, (8, 77))
+
+        for mode, length in (("auto", 10), (12, 12)):
+            args.short_text = mode
+            args.output = root / f"short-{mode}"
+            summary = run_module.evaluate(model, dataset, config, args, "digest")
+            self.assertEqual(model.text_length, length)
+            self.assertEqual(summary["runtime"]["text_length"], length)
+            with np.load(args.output / "golden.npz", allow_pickle=False) as archive:
+                np.testing.assert_array_equal(archive["token_ids"], tokens)
