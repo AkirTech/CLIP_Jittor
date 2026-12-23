@@ -1,7 +1,7 @@
 """E 附加工具：CLIP_Jittor 的 Tkinter 演示界面（单图推理 + 概率图 + 得分分布 + 基线对照）。
 
 布局参考课程里另一项目的 Tkinter 模板：ttk clam 主题 + Notebook 标签页 + matplotlib 图表 +
-底部状态栏。为 CLIP 补了「模型对比」页：左边基线（A 的 `runs/torch-full`）、右边候选
+底部状态栏。为 CLIP 补了「结果对照」页：左边基线（A 的 `runs/torch-full`）、右边复现
 （E 的 `runs/jittor-full`），读两份结果目录，复用 `evaluation.compare` 输出对照表和图。
 
 启动：
@@ -120,7 +120,7 @@ def rank_top(scores, k=5, grid=None, grid_note=""):
 
 
 def _smooth_grid(rng):
-    """生成一张 7×7 平滑随机网格（0~1），占位热力图用，视觉上像注意力图。"""
+    """生成一张 7×7 平滑随机网格（0~1），占位热力图用，视觉上像显著性图。"""
     raw = rng.normal(0.0, 1.0, (7, 7))
     padded = np.pad(raw, 1, mode="edge")
     blurred = sum(
@@ -342,7 +342,6 @@ class ClipApp:
         self.last_image_path = None
         self.request_id = 0            # 只接受最新一次推理请求的结果
         self.queue = queue.Queue()     # 后台线程只把结果放这里，主线程轮询更新界面
-        self.attn_mode = tk.StringVar(value="heatmap")
         self.diag_vars = {key: tk.StringVar(value="—") for key in (
             "top1", "top5_sum", "margin", "entropy", "perplexity", "logit_range",
             "latency", "backend")}
@@ -391,7 +390,7 @@ class ClipApp:
         header.pack(fill="x")
         ttk.Label(header, text="CLIP_Jittor · CIFAR-100 图像分类演示",
                   style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text="零样本推理 · 概率分布 · 基线/候选对照",
+        ttk.Label(header, text="零样本推理 · 概率分布 · 基线/复现对照",
                   style="Subtitle.TLabel").pack(side="left", padx=(14, 0), pady=(8, 0))
 
         ttk.Label(self.root, textvariable=self.status_var, style="Status.TLabel",
@@ -482,10 +481,10 @@ class ClipApp:
         ttk.Label(result_frame, textvariable=self.prob_var, wraplength=372,
                   justify="left").pack(anchor="w", pady=(4, 0))
 
-        # ---- 右侧两张图：概率分布 + 注意力可视化（热力图 / 连接图 切换） ----
+        # ---- 右侧两张图：概率分布 + 输入显著性可视化 ----
         probability_frame = ttk.LabelFrame(right, text="概率分布（Top-5）", padding=4)
         probability_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        attn_frame = ttk.LabelFrame(right, text="图像注意力可视化", padding=4)
+        attn_frame = ttk.LabelFrame(right, text="输入显著性可视化", padding=4)
         attn_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
 
         self.prob_figure = Figure(figsize=(3.4, 4.0), dpi=100)
@@ -494,12 +493,9 @@ class ClipApp:
 
         attn_bar = ttk.Frame(attn_frame)
         attn_bar.pack(fill="x", pady=(0, 2))
-        ttk.Radiobutton(attn_bar, text="热力图", value="heatmap", variable=self.attn_mode,
-                        command=self._redraw_attention).pack(side="left", padx=(2, 10))
-        ttk.Radiobutton(attn_bar, text="连接图", value="connect", variable=self.attn_mode,
-                        command=self._redraw_attention).pack(side="left")
-        self.attn_note = ttk.Label(attn_bar, text="", style="Subtitle.TLabel")
-        self.attn_note.pack(side="right", padx=4)
+        self.attn_note = ttk.Label(attn_bar, text="7×7 patch 输入梯度显著性",
+                                   style="Subtitle.TLabel")
+        self.attn_note.pack(side="left", padx=4)
         self.attn_figure = Figure(figsize=(4.4, 3.8), dpi=100)
         self.attn_canvas = FigureCanvasTkAgg(self.attn_figure, master=attn_frame)
         self.attn_canvas.get_tk_widget().pack(fill="both", expand=True)
@@ -533,7 +529,7 @@ class ClipApp:
         labels = [
             ("top1", "Top-1 置信度"), ("top5_sum", "Top-5 累计概率"),
             ("margin", "Top1−Top2 间隔"), ("entropy", "预测熵（bit）"),
-            ("perplexity", "困惑度（有效候选类数）"), ("logit_range", "logit 最高 / 最低"),
+            ("perplexity", "困惑度（有效类别数）"), ("logit_range", "logit 最高 / 最低"),
             ("latency", "推理耗时"), ("backend", "后端"),
         ]
         for index, (key, label) in enumerate(labels):
@@ -545,14 +541,14 @@ class ClipApp:
 
     def _build_comparison_tab(self):
         tab = ttk.Frame(self.notebook, padding=12)
-        self.notebook.add(tab, text="模型对比")
+        self.notebook.add(tab, text="结果对照")
 
         toolbar = ttk.Frame(tab)
         toolbar.pack(fill="x", pady=(0, 8))
         ttk.Label(toolbar, text="基线目录").pack(side="left")
         self.baseline_var = tk.StringVar(value="runs/torch-full")
         ttk.Entry(toolbar, textvariable=self.baseline_var, width=22).pack(side="left", padx=(6, 10))
-        ttk.Label(toolbar, text="候选目录").pack(side="left")
+        ttk.Label(toolbar, text="复现目录").pack(side="left")
         self.candidate_var = tk.StringVar(value="runs/jittor-full")
         ttk.Entry(toolbar, textvariable=self.candidate_var, width=22).pack(side="left", padx=(6, 10))
         ttk.Button(toolbar, text="刷新对比", style="Accent.TButton",
@@ -565,7 +561,7 @@ class ClipApp:
         table_frame.pack(fill="x")
         columns = ("metric", "baseline", "candidate", "delta")
         self.compare_table = ttk.Treeview(table_frame, columns=columns, show="headings", height=8)
-        headings = {"metric": "指标", "baseline": "OpenCLIP 基线", "candidate": "Jittor 候选",
+        headings = {"metric": "指标", "baseline": "OpenCLIP 基线", "candidate": "Jittor 复现",
                     "delta": "差值 / 备注"}
         widths = {"metric": 250, "baseline": 170, "candidate": 170, "delta": 170}
         for column in columns:
@@ -763,7 +759,7 @@ class ClipApp:
         self._draw_probability(prediction)
         self._draw_scores(prediction)
         self._draw_cumulative(prediction)
-        self._redraw_attention()
+        self._redraw_saliency()
         self.status_var.set(
             f"{label} 推理完成 | Top-1 {top_name} {top_prob:.2%} | "
             f"{prediction.latency_ms:.1f} ms | {Path(image_path).name}"
@@ -797,7 +793,7 @@ class ClipApp:
         self.diag_vars["logit_range"].set(f"{scores.max():.2f} / {scores.min():.2f}")
         self.diag_vars["latency"].set(f"{prediction.latency_ms:.1f} ms")
         self.diag_vars["backend"].set("占位演示（分数为假）" if is_demo else label)
-        self.attn_note_text = "占位（假）" if is_demo else prediction.grid_note
+        self.attn_note_text = "占位（假）" if is_demo else ""
 
     # -------------------------------------------------------------------- 图表
     def _draw_empty_plots(self):
@@ -827,7 +823,7 @@ class ClipApp:
         self.attn_figure.clear()
         axis = self.attn_figure.add_subplot(111)
         axis.set_axis_off()
-        axis.text(0.5, 0.5, "Select an image to see\nattention heatmap / connection graph",
+        axis.text(0.5, 0.5, "Select an image to see\ninput gradient saliency map",
                   ha="center", va="center", transform=axis.transAxes, fontsize=11, color="#777")
         self.attn_canvas.draw_idle()
 
@@ -913,18 +909,15 @@ class ClipApp:
         self.cum_figure.subplots_adjust(left=0.14, right=0.86, top=0.88, bottom=0.24)
         self.cum_canvas.draw_idle()
 
-    # ------------------------------------------------------------- 注意力可视化
-    def _redraw_attention(self):
+    # ------------------------------------------------------------- 输入显著性
+    def _redraw_saliency(self):
         if self.last_prediction is None:
             self._draw_empty_attn()
             return
         source = getattr(self, "attn_note_text", "")
-        if self.attn_mode.get() == "connect":
-            self.attn_note.configure(text=f"连接图 · {source}")
-            self._draw_connection(self.last_prediction)
-        else:
-            self.attn_note.configure(text=f"热力图 · {source}")
-            self._draw_heatmap(self.last_prediction)
+        note = "7×7 patch 输入梯度显著性"
+        self.attn_note.configure(text=f"{note} · {source}" if source else note)
+        self._draw_heatmap(self.last_prediction)
 
     def _draw_heatmap(self, prediction):
         """左：预处理后的 224×224 输入；右：7×7 patch 显著性热力图叠加在原图上。"""
@@ -961,49 +954,7 @@ class ClipApp:
         self.attn_figure.subplots_adjust(left=0.02, right=0.88, top=0.86, bottom=0.03, wspace=0.12)
         self.attn_canvas.draw_idle()
 
-    def _draw_connection(self, prediction):
-        """连接图：左侧图像节点连到右侧 Top-5 类别节点，线宽/透明度与概率成正比。"""
-        from matplotlib.patches import PathPatch
-        from matplotlib.path import Path as MplPath
-
-        self.attn_figure.clear()
-        axis = self.attn_figure.add_subplot(111)
-        axis.set_xlim(-0.2, 10.9)
-        axis.set_ylim(0, 6)
-        axis.set_axis_off()
-
-        name = self.last_image_path.name if self.last_image_path else "image"
-        if len(name) > 11:
-            name = name[:9] + "..."
-        axis.text(1.55, 3.0, f"IMAGE\n{name}", ha="center", va="center", fontsize=8,
-                  bbox=dict(boxstyle="round,pad=0.45", facecolor="#dbeafe", edgecolor="#2563eb",
-                            linewidth=1.1))
-
-        probs = np.asarray(prediction.probabilities, dtype=float)
-        max_prob = max(float(probs.max()), 1e-12)
-        ys = np.linspace(5.25, 0.75, len(probs))
-        for index, (class_id, probability, y) in enumerate(zip(prediction.class_ids, probs, ys)):
-            class_name = self.class_names[int(class_id)].replace("_", " ")
-            if len(class_name) > 13:
-                class_name = class_name[:11] + "..."
-            ratio = float(probability) / max_prob
-            start, end = (3.15, 3.0), (7.25, float(y))
-            vertices = [start, (4.7, 3.0), (5.8, float(y)), end]
-            codes = [MplPath.MOVETO, MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4]
-            patch = PathPatch(MplPath(vertices, codes), facecolor="none",
-                              edgecolor="#2563eb", linewidth=0.6 + 5.2 * ratio,
-                              alpha=0.2 + 0.65 * ratio, zorder=1)
-            axis.add_patch(patch)
-            axis.text(7.4, float(y), f"{index + 1}. {class_name}\n{probability:.2%}",
-                      ha="left", va="center", fontsize=7.8,
-                      bbox=dict(boxstyle="round,pad=0.38",
-                                facecolor="#eff6ff" if index else "#bfdbfe",
-                                edgecolor="#60a5fa", linewidth=0.9))
-        axis.set_title("Image → Top-5 classes", fontsize=9.5)
-        self.attn_figure.subplots_adjust(left=0.01, right=0.99, top=0.88, bottom=0.02)
-        self.attn_canvas.draw_idle()
-
-    # ------------------------------------------------------------------ 模型对比
+    # ------------------------------------------------------------------ 结果对照
     def _refresh_comparison(self):
         baseline_dir = _resolve_path(self.baseline_var.get())
         candidate_dir = _resolve_path(self.candidate_var.get())
@@ -1041,7 +992,7 @@ class ClipApp:
             put("固定样本图像特征最大绝对误差", "—", f"{report['golden']['image_features']['max_abs']:.3g}")
             put("固定样本文本特征最大绝对误差", "—", f"{report['golden']['text_features']['max_abs']:.3g}")
             put("全部 logits 最大绝对误差", "—", f"{report['logits']['max_abs']:.3g}")
-            self.compare_status.set(f"基线 {baseline_dir.name} ↔ 候选 {candidate_dir.name}：条件校验通过")
+            self.compare_status.set(f"基线 {baseline_dir.name} ↔ 复现 {candidate_dir.name}：条件校验通过")
         else:
             put("样本数", str(base_meta.get("samples", "—")) if base_meta else "—",
                 str(cand_meta.get("samples", "—")) if cand_meta else "—",
@@ -1057,25 +1008,25 @@ class ClipApp:
                           "全部 logits 最大绝对误差"):
                 put(label, "—", "—", "—", missing=True)
             if problem is not None:
-                self.compare_status.set(f"对比失败：{problem}")
+                self.compare_status.set(f"对照失败：{problem}")
             elif base_meta is None and cand_meta is None:
                 self.compare_status.set("未找到结果目录（需要 metrics.json）")
             elif cand_meta is None:
-                self.compare_status.set(f"仅找到基线 {baseline_dir.name}；候选 {candidate_dir.name} 尚未生成")
+                self.compare_status.set(f"仅找到基线 {baseline_dir.name}；复现 {candidate_dir.name} 尚未生成")
             elif base_meta is None:
-                self.compare_status.set(f"仅找到候选 {candidate_dir.name}；基线 {baseline_dir.name} 不存在")
+                self.compare_status.set(f"仅找到复现 {candidate_dir.name}；基线 {baseline_dir.name} 不存在")
             else:
-                self.compare_status.set("对比未执行")
+                self.compare_status.set("对照未执行")
 
         series = []
         if report is not None:
             series.append(("OpenCLIP baseline", report["reference_pct"]["top1"],
                            report["reference_pct"]["top5"], MODE_COLORS["baseline"]))
-            series.append(("Jittor candidate", report["candidate_pct"]["top1"],
+            series.append(("Jittor reproduction", report["candidate_pct"]["top1"],
                            report["candidate_pct"]["top5"], MODE_COLORS["candidate"]))
         else:
             for meta, label, key in ((base_meta, "OpenCLIP baseline", "baseline"),
-                                     (cand_meta, "Jittor candidate", "candidate")):
+                                     (cand_meta, "Jittor reproduction", "candidate")):
                 if meta and meta.get("accuracy_pct"):
                     series.append((label, float(meta["accuracy_pct"]["top1"]),
                                    float(meta["accuracy_pct"]["top5"]), MODE_COLORS[key]))
@@ -1103,7 +1054,7 @@ class ClipApp:
         axis.set_xticklabels(["Top-1 (%)", "Top-5 (%)"])
         axis.set_ylim(0, 105)
         axis.set_ylabel("Accuracy (%)")
-        axis.set_title("CIFAR-100 test accuracy: baseline vs candidate")
+        axis.set_title("CIFAR-100 test accuracy: OpenCLIP baseline vs Jittor reproduction")
         axis.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12),
                     ncol=len(series), frameon=False)
         axis.grid(axis="y", alpha=0.25)
