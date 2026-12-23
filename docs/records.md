@@ -27,8 +27,17 @@
 
 | 版本 | 样本数 | Top-1 (%) | Top-5 (%) | 相对基线 Top-1 差值 (百分点) | 预测一致率 (%) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| OpenCLIP | | | | — | — |
-| Jittor | | | | | |
+| OpenCLIP | 10000 | 64.48 | 88.40 | — | — |
+| Jittor | 10000 | 64.48 | 88.40 | 0.00 | 100.00 |
+
+- 对照对象：A 提供的 OpenCLIP ViT-B-32 基线（`runs/torch-full`） vs Jittor 复现（`runs/jittor-full`）。
+- 模型提交：`968a869`（D 模型装配与权重加载），合入 main 后为 `5ae5561`；文本编码器 `14a773e`。
+- 权重摘要：源参数指纹 `083a718789dc8527f10651077d17813a35ae081deb82eedecbf7ed58fa2f788e`。
+- 运行环境：Ubuntu，Python 3.11.13，jittor 1.3.11.0，CPU，2 线程；命令见 `jittor_clip.run`（`--limit 10000`，数据 `data/cifar-100-python/{test,meta}`，提示词 `a photo of a {class_name}.`）。
+- 固定 golden 样本差异：图像特征最大绝对误差 4.17e-07，文本特征最大绝对误差 4.77e-07，golden logits 最大绝对误差 2.29e-05。
+- 全量 logits 最大绝对误差 6.10e-05（均值 8.16e-06）；Top-1 与 Top-5 差值均为 0.00 百分点。
+- 分歧样本：无（10000 张预测类别完全一致，一致率 100.00%），分歧样例表为空。
+- GUI 冒烟：`evaluation/predict_gui.py` 在本地 Windows 通过（占位后端）；真实 Jittor 推理与热力图梯度在云主机无界面环境验证通过。
 
 ## 交付检查
 

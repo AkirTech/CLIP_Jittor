@@ -24,6 +24,19 @@ def _decode_names(names):
     return [name.decode("ascii") if isinstance(name, bytes) else str(name) for name in names]
 
 
+def preprocess_image(image):
+    """任意尺寸的 PIL 图像 -> [3, 224, 224] 的 CLIP 输入（FP32，RGB 顺序）。
+
+    与 preprocess()、A 的 torchvision 预处理共用同一口径：先转 RGB，再 Bicubic
+    缩放到 224x224，除以 255 后按 CLIP 均值方差归一化。GUI 实时预测直接调用它。
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("preprocess_image 需要 PIL.Image.Image")
+    resized = image.convert("RGB").resize((IMAGE_SIZE, IMAGE_SIZE), _BICUBIC)
+    pixels = np.asarray(resized, dtype=np.float32).transpose(2, 0, 1) / 255.0
+    return (pixels - CLIP_MEAN) / CLIP_STD
+
+
 def preprocess(rows):
     """[N, 3072] 的原始像素 -> [N, 3, 224, 224] 的 CLIP 输入。
 
@@ -37,11 +50,7 @@ def preprocess(rows):
     out = np.empty((len(batch), 3, IMAGE_SIZE, IMAGE_SIZE), dtype=np.float32)
     for i, image in enumerate(batch):
         # fromarray 不带 mode，由数组形状推断 RGB，避免 Pillow 高版本的弃用警告。
-        resized = Image.fromarray(np.ascontiguousarray(image)).resize(
-            (IMAGE_SIZE, IMAGE_SIZE), _BICUBIC
-        )
-        pixels = np.asarray(resized, dtype=np.float32).transpose(2, 0, 1) / 255.0
-        out[i] = (pixels - CLIP_MEAN) / CLIP_STD
+        out[i] = preprocess_image(Image.fromarray(np.ascontiguousarray(image)))
     return out
 
 
