@@ -204,6 +204,41 @@ class TestTextEncoder(unittest.TestCase):
             TextEncoder(vocab_size=0, width=8, layers=1, heads=2,
                         context_length=4, output_dim=4)
 
+    def test_short_text_preserves_eot_and_weights(self):
+        import jittor as jt
+        import jittor_clip.text_encoder as te
+
+        enc = te.TextEncoder(**SMALL_KWARGS).eval()
+        # 0 也可能是正文 Token。第二句的 EOT 在第 5 位。
+        ids = jt.array([[SOT, EOT, 0, 0, 0, 0, 0, 0],
+                        [SOT, 0, 5, 7, EOT, 0, 0, 0]])
+        with mock.patch.object(te, "causal_mask", wraps=te.causal_mask) as mask:
+            reference = enc(ids).numpy().copy()
+            mask.assert_called_with(8)
+            for requested, actual in (("auto", 5), (5, 5), (6, 6), (8, 8)):
+                with self.subTest(requested=requested):
+                    out = enc(ids, short_text=requested).numpy()
+                    mask.assert_called_with(actual)
+                    np.testing.assert_allclose(out, reference, atol=1e-5, rtol=1e-5)
+            self.assertEqual(tuple(enc.positional_embedding.shape), (8, 32))
+            full = jt.array([[SOT, 2, 3, 4, 5, 6, 7, EOT]])
+            enc(full, short_text="auto")
+            mask.assert_called_with(8)
+            enc(ids)
+            mask.assert_called_with(8)
+
+    def test_short_text_refuses_truncation(self):
+        import jittor as jt
+        from jittor_clip.text_encoder import TextEncoder
+
+        enc = TextEncoder(**SMALL_KWARGS)
+        ids = jt.array([[SOT, 0, 3, EOT, 0, 0, 0, 0]])
+        with self.assertRaisesRegex(ValueError, "至少需要 4"):
+            enc(ids, short_text=3)
+        for invalid in (0, 1, 9, 4.5, True, "other"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                enc(ids, short_text=invalid)
+
     def test_projection_weight_layout(self):
         """非方阵能检出投影方向错误，同时验证加载后仍未归一化。"""
         import jittor as jt

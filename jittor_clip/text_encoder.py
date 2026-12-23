@@ -54,8 +54,8 @@ class TextEncoder(nn.Module):
         # OpenCLIP 的投影矩阵为 [width, output_dim]，直接右乘。
         self.text_projection = jt.randn((width, output_dim)) * (width ** -0.5)
 
-    def _encode_sequence(self, token_ids):
-        """返回最终 LayerNorm 后的逐位置特征 [N, context_length, width]。"""
+    def _encode_sequence(self, token_ids, *, short_text=None):
+        """始终接收完整 ID，选用短序列时只计算公共补零列之前的特征。"""
         if token_ids.ndim != 2:
             raise ValueError("token_ids 应为 [N, context_length] 的二维张量")
         if str(token_ids.dtype) not in ("int32", "int64"):
@@ -65,13 +65,28 @@ class TextEncoder(nn.Module):
             raise ValueError(
                 f"token 序列长度应为 context_length={self.context_length}，实际为 {length}")
 
-        x = self.token_embedding(token_ids) + self.positional_embedding
+        positions = self.positional_embedding
+        if short_text is not None:
+            # EOT 非零，正文中也可能出现 ID 0，不能用非零元素个数作为长度。
+            ends = jt.where(token_ids != 0, jt.arange(length) + 1, 0)
+            required = int(ends.max().item())
+            if short_text == "auto":
+                short_text = required
+            if type(short_text) is not int or not 2 <= short_text <= length:
+                raise ValueError(f"文本计算长度应为 2 到 {length} 之间的整数")
+            if short_text < required:
+                raise ValueError(f"指定长度 {short_text} 不足，本批提示词至少需要 {required} 个位置")
+            length = short_text
+            token_ids = token_ids[:, :length]
+            positions = positions[:length]
+
+        x = self.token_embedding(token_ids) + positions
         # 掩码不注册为参数，保持与 OpenCLIP 的 state_dict 一致。
         x = self.transformer(x, mask=causal_mask(length))
         return self.ln_final(x)
 
-    def execute(self, token_ids):
-        x = self._encode_sequence(token_ids)
+    def execute(self, token_ids, *, short_text=None):
+        x = self._encode_sequence(token_ids, short_text=short_text)
         # CLIP 词表中 EOT 的 ID 最大。jt.argmax 返回 (索引, 值)。
         eot_pos = jt.argmax(token_ids, dim=1)[0]
         pooled = x[jt.arange(token_ids.shape[0]), eot_pos]
