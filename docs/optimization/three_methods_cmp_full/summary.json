@@ -1,0 +1,199 @@
+{
+  "config": {
+    "model": "ViT-B-32-quickgelu",
+    "pretrained": "weights/openai.safetensors",
+    "prompt": "a photo of a {class_name}.",
+    "batch_size": 32,
+    "golden_size": 8
+  },
+  "config_file": "vit_b32_local.json",
+  "device": "cpu",
+  "precision": "fp32",
+  "torch_threads": 16,
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "python": "3.12.10",
+  "torch": "2.6.0+cpu",
+  "open_clip": "3.2.0",
+  "torchvision": "0.21.0+cpu",
+  "weights_sha256": "083a718789dc8527f10651077d17813a35ae081deb82eedecbf7ed58fa2f788e",
+  "samples": 10000,
+  "prompts": 100,
+  "valid_tokens": 819,
+  "warmup": 3,
+  "repeats": 12,
+  "end_to_end_repeats": 3,
+  "text_scope": "100 条已分词文本到归一化特征，含裁剪、分组、恢复顺序，不含分词、图像、验证",
+  "text_atol": 1e-05,
+  "text": {
+    "fixed": {
+      "batches": [
+        [
+          100,
+          77
+        ]
+      ],
+      "encoded_positions": 7700,
+      "padding": 6881,
+      "max_abs_text_error": 0.0
+    },
+    "trim": {
+      "batches": [
+        [
+          100,
+          10
+        ]
+      ],
+      "encoded_positions": 1000,
+      "padding": 181,
+      "max_abs_text_error": 2.384185791015625e-07
+    },
+    "grouped": {
+      "batches": [
+        [
+          85,
+          8
+        ],
+        [
+          11,
+          9
+        ],
+        [
+          4,
+          10
+        ]
+      ],
+      "encoded_positions": 819,
+      "padding": 0,
+      "max_abs_text_error": 2.384185791015625e-07
+    }
+  },
+  "text_timing": {
+    "fixed": {
+      "n": 12,
+      "median_ms": 1916.4238,
+      "mean_ms": 2064.8019083333334,
+      "q1_ms": 1909.063975,
+      "q3_ms": 1923.8199,
+      "speedup_vs_fixed": 1.0,
+      "time_saved_pct": 0.0
+    },
+    "trim": {
+      "n": 12,
+      "median_ms": 259.589,
+      "mean_ms": 256.1827916666667,
+      "q1_ms": 246.320625,
+      "q3_ms": 261.12710000000004,
+      "speedup_vs_fixed": 7.382530846838657,
+      "time_saved_pct": 86.45450969665478
+    },
+    "grouped": {
+      "n": 12,
+      "median_ms": 240.50195000000002,
+      "mean_ms": 243.13754999999995,
+      "q1_ms": 235.6864,
+      "q3_ms": 249.91335,
+      "speedup_vs_fixed": 7.968433519977696,
+      "time_saved_pct": 87.45048198629134
+    }
+  },
+  "accuracy_vs_current_fixed": {
+    "fixed": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 0.0
+    },
+    "trim": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 1.52587890625e-05
+    },
+    "grouped": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 1.52587890625e-05
+    }
+  },
+  "vs_saved_full_local": {
+    "fixed": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 0.0
+    },
+    "trim": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 1.52587890625e-05
+    },
+    "grouped": {
+      "samples": 10000,
+      "correct1": 6448,
+      "correct5": 8840,
+      "top1_pct": 64.48,
+      "top5_pct": 88.4,
+      "top1_changed": 0,
+      "top5_set_changed": 0,
+      "first_changed_ids": [],
+      "max_abs_logits_error": 1.52587890625e-05
+    }
+  },
+  "pipeline_scope": "分词至全部所选图像得分，含数据读取和预处理，不含模型加载、指标及文件导出",
+  "pipeline_timing": {
+    "fixed": {
+      "n": 3,
+      "median_ms": 255148.8694,
+      "mean_ms": 256210.00056666663,
+      "q1_ms": 253527.0332,
+      "q3_ms": 258362.40235,
+      "speedup_vs_fixed": 1.0,
+      "time_saved_pct": 0.0
+    },
+    "trim": {
+      "n": 3,
+      "median_ms": 253376.9754,
+      "mean_ms": 251883.71550000002,
+      "q1_ms": 247552.7781,
+      "q3_ms": 256961.28285000002,
+      "speedup_vs_fixed": 1.0069931137081527,
+      "time_saved_pct": 0.6944549682570522
+    },
+    "grouped": {
+      "n": 3,
+      "median_ms": 252342.4657,
+      "mean_ms": 251777.27256666668,
+      "q1_ms": 250129.32835,
+      "q3_ms": 253707.81335,
+      "speedup_vs_fixed": 1.0111214087260938,
+      "time_saved_pct": 1.099908342372613
+    }
+  }
+}

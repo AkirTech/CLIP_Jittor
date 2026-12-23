@@ -3,6 +3,8 @@
 布局参考课程里另一项目的 Tkinter 模板：ttk clam 主题 + Notebook 标签页 + matplotlib 图表 +
 底部状态栏。为 CLIP 补了「结果对照」页：左边基线（A 的 `runs/torch-full`）、右边复现
 （E 的 `runs/jittor-full`），读两份结果目录，复用 `evaluation.compare` 输出对照表和图。
+「优化对比」页读取 `summary.json`（原始固定 77 / 动态裁剪 / 分组去 PAD），展示文本编码、
+10,000 张端到端耗时与分类结果的一致性对照。
 
 启动：
     python -m evaluation.predict_gui
@@ -41,12 +43,14 @@ from matplotlib.figure import Figure
 
 from evaluation.compare import compare as compare_runs
 from evaluation.data import build_prompts, load_cifar100_test, preprocess_image
+from evaluation.optimization_report import build_optimization_view, load_optimization_summary
 from jittor_clip.run import (CONTEXT_LENGTH, add_short_text_argument,
                              parse_short_text, prompt_length)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs/vit_b32_cifar100.json"
 MODE_COLORS = {"baseline": "#4c78a8", "candidate": "#54a24b"}
+OPTIMIZATION_COLORS = {"fixed": "#94a3b8", "trim": "#3b82f6", "grouped": "#16a34a"}
 
 # CIFAR-100 的 100 个细分类别，顺序与数据集 meta 的 fine_label_names 一致。
 # 只在找不到 data/cifar-100-python/meta 时作为兜底，拿到数据后优先读 meta。
@@ -315,6 +319,17 @@ def _read_metrics(run_dir):
         return None
 
 
+def _default_optimization_dir():
+    """优先使用仓库内随文档保存的优化对照目录，其次查找 runs 下的同名目录。"""
+    for candidate in (
+        ROOT / "docs/optimization/three_methods_cmp_full",
+        ROOT / "runs/three_methods_cmp_full",
+    ):
+        if (candidate / "summary.json").is_file():
+            return str(candidate)
+    return ""
+
+
 def _pick_ui_font(root):
     """优先选择能显示中文的字体；Windows / Linux 都可回退。"""
     try:
@@ -331,7 +346,8 @@ def _pick_ui_font(root):
 # ============================================================================== 界面
 
 class ClipApp:
-    def __init__(self, root, weights_path="", device="cpu", image_path=None, short_text=None):
+    def __init__(self, root, weights_path="", device="cpu", image_path=None,
+                 short_text=None, optimization_dir=None):
         self.root = root
         self.root.title("CLIP_Jittor · CIFAR-100 图像分类演示")
         self.root.geometry("1240x900")
@@ -366,6 +382,9 @@ class ClipApp:
         self.device_var = tk.StringVar(value=device)
         self.short_text_var = tk.BooleanVar(value=short_text is not None)
         self.text_length_var = tk.StringVar(value=str(short_text or "auto"))
+        self.optimization_dir_var = tk.StringVar(
+            value=str(optimization_dir) if optimization_dir else _default_optimization_dir())
+        self.optimization_view = None  # 最近一次成功加载的优化对照数据
         self.status_var = tk.StringVar(value="就绪")
         self.result_var = tk.StringVar(value="等待输入")
         self.prob_var = tk.StringVar(value="")
@@ -378,6 +397,7 @@ class ClipApp:
         self._build_ui()
         self._draw_empty_plots()
         self._refresh_comparison()
+        self._refresh_optimization()
         self.root.after(50, self._poll_queue)
         if image_path:
             self.root.after(300, lambda: self.load_image(Path(image_path)))
@@ -396,6 +416,8 @@ class ClipApp:
         style.configure("Subtitle.TLabel", foreground="#666")
         style.configure("Section.TLabel", font=(self.family, 11, "bold"))
         style.configure("Result.TLabel", font=(self.family, 16, "bold"), foreground="#2563eb")
+        style.configure("Optimization.TLabel", font=(self.family, 12, "bold"),
+                        foreground="#166534")
         style.configure("Neutral.TLabel", foreground="#777", font=(self.family, 16, "bold"))
         style.configure("Status.TLabel", foreground="#555")
         style.configure("Accent.TButton", font=(self.family, 11, "bold"))
@@ -408,7 +430,7 @@ class ClipApp:
         header.pack(fill="x")
         ttk.Label(header, text="CLIP_Jittor · CIFAR-100 图像分类演示",
                   style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text="零样本推理 · 概率分布 · 基线/复现对照",
+        ttk.Label(header, text="零样本推理 · 概率分布 · 基线/复现对照 · 优化对比",
                   style="Subtitle.TLabel").pack(side="left", padx=(14, 0), pady=(8, 0))
 
         ttk.Label(self.root, textvariable=self.status_var, style="Status.TLabel",
@@ -419,6 +441,7 @@ class ClipApp:
         self._build_analysis_tab()
         self._build_data_tab()
         self._build_comparison_tab()
+        self._build_optimization_tab()
 
     def _build_analysis_tab(self):
         tab = ttk.Frame(self.notebook, padding=12)
@@ -609,6 +632,54 @@ class ClipApp:
         self.compare_canvas = FigureCanvasTkAgg(self.compare_figure, master=chart_frame)
         self.compare_canvas.get_tk_widget().pack(fill="both", expand=True)
 
+    def _build_optimization_tab(self):
+        """第四页：固定 77 / 动态裁剪 / 分组去 PAD 的优化前后对照。"""
+        tab = ttk.Frame(self.notebook, padding=12)
+        self.notebook.add(tab, text="优化对比")
+
+        toolbar = ttk.Frame(tab)
+        toolbar.pack(fill="x", pady=(0, 6))
+        ttk.Label(toolbar, text="对照目录").pack(side="left")
+        ttk.Entry(toolbar, textvariable=self.optimization_dir_var, width=46).pack(
+            side="left", padx=(6, 8))
+        ttk.Button(toolbar, text="浏览", width=6,
+                   command=self._browse_optimization_dir).pack(side="left", padx=(0, 6))
+        ttk.Button(toolbar, text="刷新对比", style="Accent.TButton",
+                   command=self._refresh_optimization).pack(side="left")
+
+        self.optimization_status = tk.StringVar(value="")
+        ttk.Label(tab, textvariable=self.optimization_status, style="Subtitle.TLabel",
+                  wraplength=1160, justify="left").pack(anchor="w", pady=(0, 4))
+        self.optimization_headline = tk.StringVar(value="尚未加载优化实验数据")
+        ttk.Label(tab, textvariable=self.optimization_headline,
+                  style="Optimization.TLabel").pack(anchor="w", pady=(0, 4))
+
+        table_frame = ttk.Frame(tab)
+        table_frame.pack(side="bottom", fill="x", pady=(6, 0))
+        columns = ("metric", "fixed", "trim", "grouped")
+        self.optimization_table = ttk.Treeview(table_frame, columns=columns,
+                                               show="headings", height=10)
+        headings = {"metric": "指标", "fixed": "原始固定 77",
+                    "trim": "动态裁剪", "grouped": "分组去 PAD"}
+        widths = {"metric": 300, "fixed": 240, "trim": 240, "grouped": 260}
+        for column in columns:
+            self.optimization_table.heading(column, text=headings[column])
+            self.optimization_table.column(column, width=widths[column], anchor="center")
+        self.optimization_table.column("metric", anchor="w")
+        self.optimization_table.pack(side="left", fill="x", expand=True)
+        table_scroll = ttk.Scrollbar(table_frame, orient="vertical",
+                                     command=self.optimization_table.yview)
+        table_scroll.pack(side="right", fill="y")
+        self.optimization_table.configure(yscrollcommand=table_scroll.set)
+        self.optimization_table.tag_configure("best", foreground="#166534")
+
+        chart_frame = ttk.Frame(tab)
+        chart_frame.pack(fill="both", expand=True, pady=(2, 0))
+        self.optimization_figure = Figure(figsize=(9.5, 2.4), dpi=100)
+        self.optimization_canvas = FigureCanvasTkAgg(self.optimization_figure,
+                                                     master=chart_frame)
+        self.optimization_canvas.get_tk_widget().pack(fill="both", expand=True)
+
     # ---------------------------------------------------------------- 文件选择
     def choose_image(self):
         filename = filedialog.askopenfilename(
@@ -626,6 +697,15 @@ class ClipApp:
         )
         if filename:
             self.weights_var.set(filename)
+
+    def _browse_optimization_dir(self):
+        current = self.optimization_dir_var.get().strip()
+        initial = current if current and Path(current).expanduser().is_dir() else str(ROOT)
+        folder = filedialog.askdirectory(
+            title="选择优化对照结果目录（含 summary.json）", initialdir=initial)
+        if folder:
+            self.optimization_dir_var.set(folder)
+            self._refresh_optimization()
 
     def load_random_sample(self):
         """从本地 CIFAR-100 test 里随机抽一张真实 32×32 图片，存成 PNG 交给统一流程。"""
@@ -1094,6 +1174,100 @@ class ClipApp:
         self.compare_figure.subplots_adjust(left=0.08, right=0.98, top=0.88, bottom=0.24)
         self.compare_canvas.draw_idle()
 
+    # ------------------------------------------------------------------ 优化对比
+    def _refresh_optimization(self):
+        table = self.optimization_table
+        table.delete(*table.get_children())
+        raw = self.optimization_dir_var.get().strip()
+        if not raw:
+            self.optimization_view = None
+            self.optimization_headline.set("尚未加载优化实验数据")
+            self.optimization_status.set(
+                "请选择包含 summary.json 的对照目录"
+                "（默认：docs/optimization/three_methods_cmp_full）")
+            self._draw_optimization(None)
+            return
+        try:
+            summary, summary_path = load_optimization_summary(_resolve_path(raw))
+            view = build_optimization_view(summary)
+        except Exception as exc:
+            self.optimization_view = None
+            self.optimization_headline.set("优化对照数据未加载")
+            self.optimization_status.set(f"读取失败：{type(exc).__name__}: {exc}")
+            self._draw_optimization(None)
+            return
+
+        self.optimization_view = view
+        env = view["env"]
+        highlight = {"文本编码加速比", "端到端加速比 / 耗时减少"}
+        for metric, values in view["rows"]:
+            self.optimization_table.insert(
+                "", "end", values=(metric, *values),
+                tags=("best",) if metric in highlight else ())
+        self.optimization_headline.set(view["headline"])
+        self.optimization_status.set(
+            f"来源：{summary_path.parent.name}/summary.json · "
+            f"{env['samples']:,} 张图 / {env['prompts']} 条提示词 · "
+            f"{env['device'].upper()} {env['precision'].upper()} · {env['threads']} 线程 · "
+            f"OpenCLIP {env['open_clip']} / PyTorch {env['torch']}\n"
+            f"口径：文本编码含裁剪/分组和顺序恢复、不含分词；端到端含读图/预处理/图文编码/打分，"
+            f"不含模型加载、指标统计与导出。"
+        )
+        self._draw_optimization(view)
+
+    def _draw_optimization(self, view):
+        self.optimization_figure.clear()
+        if view is None:
+            axis = self.optimization_figure.add_subplot(111)
+            axis.set_axis_off()
+            axis.text(0.5, 0.5,
+                      "No optimization summary loaded\nSelect a folder containing summary.json",
+                      ha="center", va="center", transform=axis.transAxes,
+                      fontsize=12, color="#777")
+            self.optimization_canvas.draw_idle()
+            return
+
+        axis_text, axis_pipe = self.optimization_figure.subplots(1, 2)
+        modes = view["modes"]
+        chart_labels = {"fixed": "Fixed 77", "trim": "Trim", "grouped": "Grouped"}
+        labels = [chart_labels[mode["key"]] for mode in modes]
+        colors = [OPTIMIZATION_COLORS[mode["key"]] for mode in modes]
+        text_ms = [mode["text_ms"] for mode in modes]
+        pipeline_s = [mode["pipeline_s"] for mode in modes]
+
+        bars = axis_text.bar(range(len(modes)), text_ms, color=colors, width=0.62)
+        axis_text.set_title("Text encoding median (ms)", fontsize=10)
+        axis_text.set_ylabel("Milliseconds", fontsize=9)
+        axis_text.set_xticks(range(len(modes)), labels, fontsize=8.5)
+        axis_text.set_ylim(0, max(text_ms) * 1.28)
+        for bar, mode in zip(bars, modes):
+            axis_text.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height() + max(text_ms) * 0.03,
+                f"{mode['text_ms']:.1f} ms\n{mode['text_speedup']:.2f}×",
+                ha="center", va="bottom", fontsize=8)
+
+        bars = axis_pipe.bar(range(len(modes)), pipeline_s, color=colors, width=0.62)
+        axis_pipe.set_title("10,000-image pipeline median (s)", fontsize=10)
+        axis_pipe.set_ylabel("Seconds", fontsize=9)
+        axis_pipe.set_xticks(range(len(modes)), labels, fontsize=8.5)
+        axis_pipe.set_ylim(0, max(pipeline_s) * 1.28)
+        for bar, mode in zip(bars, modes):
+            axis_pipe.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height() + max(pipeline_s) * 0.03,
+                f"{mode['pipeline_s']:.2f} s\n{mode['pipeline_speedup']:.3f}×",
+                ha="center", va="bottom", fontsize=8)
+
+        for axis in (axis_text, axis_pipe):
+            axis.grid(axis="y", alpha=0.25)
+            axis.tick_params(axis="y", labelsize=8)
+            axis.spines["top"].set_visible(False)
+            axis.spines["right"].set_visible(False)
+        self.optimization_figure.subplots_adjust(left=0.08, right=0.98, top=0.86,
+                                                 bottom=0.16, wspace=0.22)
+        self.optimization_canvas.draw_idle()
+
 
 def _enable_windows_dpi_awareness():
     """Windows 高分屏下避免字体发虚，其它系统直接跳过。"""
@@ -1111,6 +1285,8 @@ def main(argv=None):
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     add_short_text_argument(parser)
     parser.add_argument("--image", type=Path, help="启动后立即预测这张图片")
+    parser.add_argument("--optimization-dir", type=Path, default=None,
+                        help="优化对照结果目录（含 summary.json）；默认读取 docs/optimization/three_methods_cmp_full")
     parser.add_argument("--demo", action="store_true", help="强制使用占位演示后端")
     args = parser.parse_args(argv)
 
@@ -1129,7 +1305,7 @@ def main(argv=None):
             weights_text = str(default_weights)
 
     app = ClipApp(root, weights_path=weights_text, device=args.device, image_path=args.image,
-                  short_text=args.short_text)
+                  short_text=args.short_text, optimization_dir=args.optimization_dir)
     root.mainloop()
 
 
