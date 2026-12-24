@@ -1,6 +1,6 @@
 # 接口与联调约定
 
-分支和 Git 操作见[组员指南](../CONTRIBUTING.md)。固定配置：ViT-B/32 QuickGELU、OpenAI 权重、FP32、CIFAR-100 test。以下为开发约定，标有「待做」的文件或功能还不能直接运行。
+分支和 Git 操作见[组员指南](../CONTRIBUTING.md)。固定配置：ViT-B/32 QuickGELU、OpenAI 权重、FP32、CIFAR-100 test。以下为模块接口与交接约定，全部核心模块及独立评估流水线均已合入 `main`。
 
 ## D 和 E 的分界
 
@@ -20,7 +20,7 @@ D 已完成目录划分、模块边界、接口和协作流程设计。后续 D 
 
 ### A、B、C → D
 
-- **A** 维护 `configs/`、`baseline_torch/run.py`，负责基线环境复现、独立图像预处理及输入对照（待做）。按测试集原序、Bicubic 缩放和 CLIP 归一化处理。A 只导出源参数，不做 Jittor 参数映射。
+- **A** 维护 `configs/`、`baseline_torch/run.py`、`prepare_weights.py`、`check_full.py`，负责基线环境复现、本地权重转换与基线产物核验。A 只导出源参数，不做 Jittor 参数映射；独立图像预处理（NumPy + Pillow，按测试集原序 Bicubic 缩放到 224×224 与 CLIP 归一化）由 E 在 `evaluation/data.py` 实现并与 A 基线 `golden.npz` 逐元素对齐。
 - **B** 维护 `jittor_clip/image_encoder.py`。`ImageEncoder.execute(images)` 接收 FP32 `[B,3,224,224]`，将 49 个 patch 加 1 个 CLS，无因果掩码，输出 `[B,512]`。
 - **C** 维护 `jittor_clip/text_encoder.py` 和 `jittor_clip/tokenizer.py`。`TextEncoder.execute(token_ids)` 接收整数 `[C,77]`，使用因果掩码，取 EOT 位置，输出 `[C,512]`。
 - **B 实现、C 评审** `jittor_clip/transformer.py`。`Transformer(width, layers, heads)` 的 `execute(x, mask=None)` 输入输出为 `[batch,length,width]`，加性 mask 为 `[length,length]`。图像和文本复用代码，不共享参数。
@@ -34,7 +34,7 @@ from jittor_clip.model import create_model
 
 model = create_model(model_name=cfg["model"], weights=weights_path)
 model.eval()
-text_features = model.encode_text(token_ids)  # [C,512]，同一套提示词只计算一次
+text_features = model.encode_text(token_ids)  # [C,512]，同一套提示词只计算一次；可选 short_text="auto" 或指定长度加速
 image_features = model.encode_image(images)   # [B,512]，每批计算
 logits = model.compute_logits(image_features, text_features)  # [B,C]，未做 softmax
 ```
@@ -43,7 +43,7 @@ logits = model.compute_logits(image_features, text_features)  # [B,C]，未做 s
 | --- | --- | --- |
 | D | `jittor_clip/model.py`、`jittor_clip/weights.py`、`verification/weights.py` | 创建模型、计算源摘要、严格映射、加载与回读 |
 | D | `baseline_torch/export_features.py`、`jittor_clip/verify.py`、`verification/` | 在各自框架中采集检查点，用 NumPy 对照固定样本 |
-| E | `evaluation/metrics.py`、`evaluation/compare.py` | 待完成 `jittor_clip/run.py` 独立推理、分歧样例和可视化 |
+| E | `jittor_clip/run.py`、`evaluation/data.py`、`evaluation/metrics.py`、`evaluation/report.py`、`evaluation/compare.py`、`evaluation/optimization_report.py`、`evaluation/predict_gui.py` | 已完成原序预处理、独立推理落盘（含 `--short-text` 记录）、全量指标对照、优化对比汇总及 4 页 Tkinter 演示界面 |
 
 D 的 PyTorch 采集脚本仅在基线环境运行。D 的摘要和对照工具只用 NumPy，不能从基线脚本导入框架依赖。E 的正式推理只调用 A、C 的独立输入处理与 D 的模型，不依赖 PyTorch、torchvision 或 OpenCLIP。
 

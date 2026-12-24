@@ -33,7 +33,7 @@ def score_batches(weights_path, classes, image_batches, expected_sha256=None):
 
 - `create_model` 支持 `ViT-B-32-quickgelu`，返回已切换到推理模式的模型。提供 `expected_sha256` 后，摘要不匹配会中止加载。省略它时仍计算摘要、检查参数并回读，但不会核对外部摘要。
 - `model.load_report["weights_sha256"]` 是原始参数内容的 SHA-256，由 [fingerprint](../verification/weights.py) 在形状转换前计算。E 将该值写入评估记录和预测文件。不要用整个 NPZ 文件的散列替代。
-- `encode_image` 与 `encode_text` 分别返回归一化后的 `[B, 512]` 和 `[C, 512]`。保存固定输入时，使用 E 独立生成的图像、Token ID、这两份特征和 `model.logit_scale.numpy().reshape(())`。
+- `encode_image` 与 `encode_text` 分别返回归一化后的 `[B, 512]` 和 `[C, 512]`。`encode_text` 默认按完整 77 位计算，也支持传入可选参数 `short_text="auto"` 或不小于本批有效长度的整数（仅裁去整批共有的尾部补零列，保留 EOT 与因果掩码对齐），详见 [实验记录与提交清单](records.md)。保存固定输入时，使用 E 独立生成的图像、完整 77 位 Token ID、这两份特征和 `model.logit_scale.numpy().reshape(())`。
 - `compute_logits` 内部已对原始 `logit_scale` 取一次指数，返回 `[B, C]`。直接保存原始得分，不做 softmax。E 从原图开始做 32 张联调，再评估完整测试集。产物格式见[交接约定](workflow.md)。
 
 ## D 如何复核
@@ -84,6 +84,6 @@ RUN=runs/d-integration
 | text_features | 100 × 512 | 7.15256e-7 | 3.83087e-8 | 0 |
 | logits | 8 × 100 | 6.10352e-5 | 1.16396e-5 | 0 |
 
-8 张图的 Top-1 与基线全部一致。另用 `RUN=runs/d-layers`，在两条特征命令上同时加 `--all-layers`，验证两端各 12 个残差块、2 个投影、2 个归一化特征及 logits。29 项均无超限，两种模式的 800 个得分逐项相同。本次未覆盖独立图像预处理、全量 Jittor 准确率或 GPU 执行。
+8 张图的 Top-1 与基线全部一致。另用 `RUN=runs/d-layers`，在两条特征命令上同时加 `--all-layers`，验证两端各 12 个残差块、2 个投影、2 个归一化特征及 logits。29 项均无超限，两种模式的 800 个得分逐项相同。本次固定输入回归未覆盖独立图像预处理、全量 Jittor 准确率或 GPU 执行；后续 E 已在 [jittor_clip/run.py](../jittor_clip/run.py) 与 [evaluation/data.py](../evaluation/data.py) 中接入上述模型与独立预处理并完成 CIFAR-100 全量评估，结果见 [实验记录与提交清单](records.md)。
 
 若对照失败，先核对源摘要、样本顺序与分词结果。输入一致时，两端都加 `--all-layers`，从各塔第 00 块开始寻找首次超限位置。两端投影均正常时，再查 L2 归一化、缩放和矩阵乘法。
