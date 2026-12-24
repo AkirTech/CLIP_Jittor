@@ -1,4 +1,3 @@
-"""CLIP ViT-B/32 动态文本长度实验。放在 CLIP_Jittor 项目根目录即可运行。
 python benchmark_clip.py                 # 测 100 条提示词，核验前 10 张图
 python benchmark_clip.py --full          # 共享图像特征，核验全部 10000 张图
 python benchmark_clip.py --end-to-end 3  # 可选：三种方式各独立跑 3 次，默认每次 10 张图
